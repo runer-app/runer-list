@@ -30,7 +30,7 @@ Point the platform's health check at `GET /healthz`.
 
 ## Shape of a deployment
 
-One container, one PostgreSQL database. There's no Redis, no object storage and no worker process. Migrations are embedded in the binary and run on startup. The session purge runs inside the server process.
+One container, one PostgreSQL database. There's no Redis, no object storage and no worker process. Migrations are embedded in the binary and run on startup. The session purge and the daily [`stats` log line](#logs) run inside the server process.
 
 ```text
 client ──HTTPS/WSS──► reverse proxy (TLS) ──► server:8080 ──► PostgreSQL
@@ -48,7 +48,7 @@ What the instances share lives in PostgreSQL: login and rekey challenges, the jo
 
 Some limits are **per instance**, so N instances allow N times as much: the per-IP limits on login challenges, sign-ups and invite package reads, the WebSocket connections per account and the sync writes per account. The proof-of-work, not the counter, is what makes sign-up spam expensive. The join limit per invite, the lists per account and the people per list are shared.
 
-The session purge runs on every instance. Its deletes are idempotent, so this only repeats work.
+The session purge and the `stats` line run on every instance. The purge's deletes are idempotent, so this only repeats work, and each instance logs the same totals.
 
 **Upgrading to several instances.** A rolling upgrade from a version that ran single-instance only is safe: old and new instances can run side by side for the overlap, and no edit is lost. Edits made through an old instance reach clients connected to new ones at their next catch-up rather than live. Each instance holds one more database connection than before (the listener), so leave room under PostgreSQL's `max_connections`.
 
@@ -91,9 +91,13 @@ All configuration comes from environment variables.
 
 Every response gets `nosniff`, `X-Frame-Options: DENY`, `CSP: default-src 'none'`, `Referrer-Policy: no-referrer`, and HSTS when served over TLS. HTTP bodies are capped at 1 MiB.
 
+## Logs
+
 Request logs record the method, the **route pattern** (never the raw URL, because invite ids are credentials), status and latency.
 
-The logs never include client IPs. Rate limits hold them in memory only.
+The logs never include client IPs, and no log line names an account, list or invite. Rate limits hold IPs in memory only.
+
+Once at startup and then every 24 hours, each instance logs one `stats` line of totals over the whole database: accounts (all, new and recently active), lists (all, new and shared), devices, invites sent and accepted, list writes, and how many accounts and lists are at the configured limits.
 
 ## Data retention
 

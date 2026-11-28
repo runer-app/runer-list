@@ -14,8 +14,8 @@ test: test-app test-server ## both sides' full suites, against the shared protoc
 test-app: ## fmt, clippy, lint, types, unit tests, and the e2e suite against the real server
 	$(MAKE) -C app test
 
-test-server: ## the server's unit and e2e tests (e2e needs Docker)
-	$(MAKE) -C server test
+test-server: ## the server's format, vet, lint, vulnerability scan and tests (needs Docker and golangci-lint)
+	$(MAKE) -C server check
 
 check: test-app ## everything CI gates on, both sides
 	$(MAKE) -C server check

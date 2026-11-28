@@ -124,7 +124,7 @@ func (h *Handler) CloseOtherSessionConnections(accountID, keepSessionID string) 
 func (h *Handler) NotifyGroup(ctx context.Context, groupID string, headSeq int64, accountIDs []string) {
 	if err := h.relay.publish(context.WithoutCancel(ctx), groupEvents(groupID, headSeq, accountIDs)...); err != nil {
 		// Only a hint to refetch; clients also get one per list at connect.
-		slog.Warn("notify group change failed", "group", groupID, "error", err)
+		slog.Warn("notify group change failed", "error", err)
 	}
 }
 

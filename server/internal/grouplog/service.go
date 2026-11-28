@@ -218,7 +218,7 @@ func (s *Service) DeleteGroup(ctx context.Context, groupID, callerAccountID stri
 func (s *Service) notifyMembers(ctx context.Context, grp store.Group) {
 	audience, err := s.groups.AccessibleAccountIDs(ctx, grp.ID)
 	if err != nil {
-		slog.Warn("load audience for group notification failed", "group", grp.ID, "error", err)
+		slog.Warn("load audience for group notification failed", "error", err)
 		return
 	}
 	s.notifier.NotifyGroup(ctx, grp.ID, grp.HeadSeq, audience)

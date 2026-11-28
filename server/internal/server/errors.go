@@ -26,7 +26,7 @@ func httpErrorHandler(c *echo.Context, err error) {
 
 	status, code, msg := classify(err)
 	if status >= http.StatusInternalServerError {
-		slog.Error("request failed", "error", err, "path", c.Path(), "method", c.Request().Method)
+		slog.Error("request failed", "error", withoutAddrs(err), "path", c.Path(), "method", c.Request().Method)
 	}
 
 	body := map[string]any{"code": code}
@@ -45,7 +45,7 @@ func httpErrorHandler(c *echo.Context, err error) {
 	}
 	resp := map[string]any{"error": body}
 	if err := c.JSON(status, resp); err != nil {
-		slog.Error("write error response", "error", err)
+		slog.Error("write error response", "error", withoutAddrs(err))
 	}
 }
 

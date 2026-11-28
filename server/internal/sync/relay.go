@@ -207,7 +207,7 @@ func (r *relay) deliverUpdate(ctx context.Context, e event) {
 		up, err := r.updates.Get(ctx, e.List, e.Seq)
 		if err != nil {
 			// Can't deliver it: the subscribers would have a gap.
-			slog.Error("read back notified update failed; closing its subscribers", "list", e.List, "seq", e.Seq, "error", err)
+			slog.Error("read back notified update failed; closing its subscribers", "error", err)
 			r.hub.closeSubscribers(e.List)
 		} else {
 			msg = up.Msg

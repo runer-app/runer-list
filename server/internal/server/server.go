@@ -121,7 +121,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 				level = slog.LevelError
 			}
 			slog.Log(c.Request().Context(), level, "request",
-				"method", v.Method, "route", v.RoutePath, "status", v.Status, "latency", v.Latency, "error", v.Error)
+				"method", v.Method, "route", v.RoutePath, "status", v.Status, "latency", v.Latency, "error", withoutAddrs(v.Error))
 			return nil
 		},
 	}))

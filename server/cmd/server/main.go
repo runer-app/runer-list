@@ -68,7 +68,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go runRetentionLoop(ctx, pool)
+	go daily(ctx, purgeSessions(pool))
+	go daily(ctx, logStats(pool, plan))
 
 	// Blocks until ctx is cancelled, then shuts down gracefully (10s).
 	return echo.StartConfig{
@@ -85,8 +86,6 @@ func run() error {
 	}.Start(ctx, e)
 }
 
-// runRetentionLoop runs the retention purge job once at startup and then
-// daily until ctx is done.
 // setIf overrides a default with a configured value; 0 means unset.
 func setIf(dst *int, v int) {
 	if v != 0 {
@@ -94,19 +93,9 @@ func setIf(dst *int, v int) {
 	}
 }
 
-func runRetentionLoop(ctx context.Context, pool *pgxpool.Pool) {
-	purger := retention.NewPurger(pool, retention.RealClock{})
-
-	purge := func() {
-		report, err := purger.PurgeOnce(ctx)
-		if err != nil {
-			slog.Error("retention purge failed", "error", err)
-			return
-		}
-		slog.Info("retention purge complete", "sessions", report.Sessions)
-	}
-
-	purge()
+// daily runs job once at startup and then every 24 hours until ctx is done.
+func daily(ctx context.Context, job func(context.Context)) {
+	job(ctx)
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for {
@@ -114,7 +103,39 @@ func runRetentionLoop(ctx context.Context, pool *pgxpool.Pool) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			purge()
+			job(ctx)
 		}
+	}
+}
+
+// purgeSessions is the retention job.
+func purgeSessions(pool *pgxpool.Pool) func(context.Context) {
+	purger := retention.NewPurger(pool, retention.RealClock{})
+	return func(ctx context.Context) {
+		report, err := purger.PurgeOnce(ctx)
+		if err != nil {
+			slog.Error("retention purge failed", "error", err)
+			return
+		}
+		slog.Info("retention purge complete", "sessions", report.Sessions)
+	}
+}
+
+// logStats logs one line of totals over the whole database (docs/self-hosting.md).
+func logStats(pool *pgxpool.Pool, plan limits.Plan) func(context.Context) {
+	return func(ctx context.Context) {
+		s, err := store.ReadStats(ctx, pool, plan)
+		if err != nil {
+			slog.Error("stats failed", "error", err)
+			return
+		}
+		slog.Info("stats",
+			"accounts", s.Accounts, "accounts_new_24h", s.AccountsNew24h,
+			"active_24h", s.Active24h, "active_7d", s.Active7d, "active_30d", s.Active30d,
+			"lists", s.Lists, "lists_new_24h", s.ListsNew24h, "lists_shared", s.ListsShared,
+			"devices", s.Devices,
+			"invites_sent_24h", s.InvitesSent, "invites_accepted_24h", s.InvitesTaken,
+			"accounts_at_list_limit", s.AccountsAtListLimit, "lists_at_member_limit", s.ListsAtMemberLimit,
+			"list_writes_24h", s.ListWrites24h)
 	}
 }
