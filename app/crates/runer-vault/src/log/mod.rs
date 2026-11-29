@@ -7,7 +7,7 @@ mod error;
 mod validate;
 mod wire;
 
-pub use entry::{Entry, Envelope, Key, parse_entry};
+pub use entry::{Entry, Envelope, Key, newer_entry_author, parse_entry};
 pub use error::{LogError, LogErrorCode};
 pub use validate::{
     InviteState, LogState, MAX_INVITE_LIFETIME_MS, Member, Role, SignedEntry, apply_entries, validate_entry,

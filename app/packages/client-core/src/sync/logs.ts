@@ -114,7 +114,11 @@ export async function catchUp(account: Account, list: ListId, path = `/v1/groups
     if (page.length < LOG_PAGE) break;
     from = page.at(-1)!.seq + 1;
   }
-  const r = await vault.applyLog(account.handle, list, entries);
+  const r = await vault.applyLog(account.handle, list, entries).catch((e: unknown) => {
+    // A member's entry from a newer app: the list stays at what we verified, read-only (E2EE §4.5).
+    if (e instanceof VaultError && e.code === 'Unsupported') account.newerLogs.set(new Set([...account.newerLogs.value, list]));
+    throw e;
+  });
   account.warn(r.warnings);
   // A log new to this device replays its whole history; only news is worth a notice.
   if (ours !== null) account.notice(r.events);

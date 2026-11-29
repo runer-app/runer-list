@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { updateNeeded } from '@runer/client-core';
   import { t } from '../messages.js';
   import Button from '../components/Button.svelte';
   import Centered from '../components/Centered.svelte';
@@ -39,7 +40,8 @@
     try {
       await signUp(chosen, name);
     } catch (e) {
-      problem = e instanceof TypeError || (e instanceof Error && /network|offline|connect/i.test(e.message)) ? t('error.network') : e instanceof Error ? e.message : String(e);
+      const update = updateNeeded(e);
+      problem = update !== null ? t(`updateNeeded.${update}.lead`) : e instanceof TypeError || (e instanceof Error && /network|offline|connect/i.test(e.message)) ? t('error.network') : e instanceof Error ? e.message : String(e);
       busy = false;
     }
   }

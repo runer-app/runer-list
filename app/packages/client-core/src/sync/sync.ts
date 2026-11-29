@@ -22,7 +22,8 @@ import { announceList, catchUp, deleteList, newList, refreshLists } from './logs
 import { leaveList, rotateIfDue, rotationDue } from './members.js';
 import { ContentStore, fromWire, toWire, type OutboxItem, type WireEntry, type WireMsg } from './store.js';
 
-export type ConnectionState = 'offline' | 'connecting' | 'online' | 'signed-out';
+/** `update-app` / `update-server`: the server can't serve this app (`updateNeeded`); sync has stopped. */
+export type ConnectionState = 'offline' | 'connecting' | 'online' | 'signed-out' | 'update-app' | 'update-server';
 
 export interface SyncOptions {
   /** Sync §7: snapshot after this many updates or bytes since the last snapshot. */
@@ -166,6 +167,15 @@ export class Sync {
     const mobile = info.kind === 'ios' || info.kind === 'android';
     this.unhook.push(
       this.state.subscribe((s) => this.retryLog(`sync: ${s}`)),
+      // Nothing else is tried: every request would be refused the same way.
+      this.account.update.subscribe((u) => {
+        if (u === null) return;
+        void this.stop();
+        this.state.set(`update-${u}`);
+      }),
+      this.account.newerLogs.subscribe((lists) => {
+        for (const list of lists) this.replicas.get(list)?.doc.setNewerLog();
+      }),
       lifecycle.onOnline(() => this.reconnectNow()),
       lifecycle.onOffline(() => {
         const socket = this.socket;
@@ -347,6 +357,7 @@ export class Sync {
       if (r.local.push(update) === 1) queueMicrotask(() => void this.run(() => this.seal(r)));
     });
     r.doc.subscribe(() => this.changed(list));
+    if (this.account.newerLogs.value.has(list)) r.doc.setNewerLog();
     await this.load(r);
     this.changed(null);
     return r;
@@ -494,6 +505,7 @@ export class Sync {
         socket = await this.account.platform.transport.openSocket('/v1/sync');
       } catch (e) {
         this.retryLog(`sync: socket failed again: ${logReason(e)}`);
+        if (this.stopped) return;
         this.state.set('offline');
         return this.reconnectLater();
       }
@@ -586,7 +598,8 @@ export class Sync {
   /** Sync §7: after enough has accumulated, and after a random wait, upload the full state. */
   private maybeSnapshot(r: Replica): void {
     const { updates, bytes } = this.opts.snapshotAfter;
-    if (r.catchingUp || r.snapshotTimer !== undefined || r.since <= r.snapshotCovers) return;
+    // A list this app is too old for gets nothing from it, snapshots included.
+    if (r.catchingUp || r.snapshotTimer !== undefined || r.since <= r.snapshotCovers || r.doc.updateNeeded) return;
     if (r.sinceSnapshot.updates < updates && r.sinceSnapshot.bytes < bytes) return;
     r.snapshotTimer = setTimeout(
       () =>

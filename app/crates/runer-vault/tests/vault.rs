@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use runer_vault::log::LogErrorCode;
+use runer_vault::log::{LogErrorCode, SignedEntry};
 use runer_vault::{LogEvent, PublicId, Vault, VaultError, VaultWarning};
 
 const WORDS: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
@@ -142,4 +142,31 @@ fn logs_belong_to_one_account() {
     v.apply_log(&acct, &log.group, &log.entries).unwrap();
     let (other, _) = v.sign_in("https://other.test", WORDS).unwrap();
     assert_eq!(v.list_state(&other, &log.group), Err(VaultError::UnknownList));
+}
+
+#[test]
+fn an_entry_a_member_signed_in_a_newer_format_is_unsupported_and_changes_nothing() {
+    let (mut v, acct) = signed_in();
+    let (owner, anna, eve) = (Id::new(), Id::new(), Id::new());
+    let mut log = LogBuilder::create(owner);
+    let e = log.add(&anna, none);
+    log.append(e);
+    let before = v.apply_log(&acct, &log.group, &log.entries).unwrap().state;
+    let group = log.group.clone();
+    let code = |v: &mut Vault, e: SignedEntry| v.apply_log(&acct, &group, &[e]).unwrap_err().code();
+
+    // A member signed it: a newer app made it.
+    let new_type = log.leave(&anna, |w| w.r#type = "pin".into());
+    assert_eq!(code(&mut v, new_type), "Unsupported");
+    let new_version = log.leave(&anna, |w| w.v = 2);
+    assert_eq!(code(&mut v, new_version), "Unsupported");
+
+    // Not a member, or not their signature: tampering, as before.
+    let stranger = log.leave(&eve, |w| w.r#type = "pin".into());
+    assert_eq!(code(&mut v, stranger), "Malformed");
+    let mut forged = log.leave(&anna, |w| w.v = 2);
+    forged.sig[0] ^= 1;
+    assert_eq!(code(&mut v, forged), "Malformed");
+
+    assert_eq!(v.list_state(&acct, &log.group).unwrap(), before);
 }

@@ -171,6 +171,15 @@ The server also checks what only it can: the author is the session's own identit
 
 This doesn't prevent a fork; it makes one visible to the members it splits.
 
+## 4.5 Entries from a newer app
+
+A later version may add an entry type or a new entry version `v`. An older client can't apply such an entry: it fails closed as for any invalid entry. The list stays at the last entry it verified, and nothing after it is applied or skipped. The client tells two cases apart, and only by what the server can't forge:
+
+- **Made by a newer app:** `v` isn't 1 or `type` is one the client doesn't know, **and** the entry carries a valid signature by its `author`, who is a current member in the verified log. The client shows the list read-only with "update to see this list's latest changes", and keeps it that way until it is updated.
+- **Anything else** (a bad signature, an author who isn't a member, a known type that breaks a rule) is tampering or a bug, handled as today.
+
+The server can't make the first case without a member's signing key. It could withhold the entry instead, which it can already do (§4.4). The server's own validator still refuses both: an entry it can't read reaches only a server that speaks the newer protocol level (API reference: Protocol level).
+
 ---
 
 # 5. Keys
@@ -191,7 +200,7 @@ List key K_e (per list, per epoch)
 
 ## 5.1 The list document
 
-Each list has exactly one encrypted Yjs document: its name and a flat, ordered sequence of tasks and notes. The server stores and relays it without knowing its shape, which is the client's ([app.md §3.1](../app.md#31-the-list-document)). Due dates, reminders and assignees exist only in this document.
+Each list has exactly one encrypted Yjs document: its name and a flat, ordered sequence of tasks and notes. The server stores and relays it without knowing its shape, which is the client's ([app.md §3.1](../app.md#31-the-list-document)). Due dates, reminders and assignees exist only in this document. It may carry `minReader`, the lowest document format that can still edit it safely. A client below it shows the list read-only, writes nothing and keeps syncing ([app.md §3.1](../app.md#31-the-list-document)).
 
 ---
 

@@ -88,6 +88,7 @@ No TypeScript decides who is a member: the vault verifies the logs and `client-c
 One Yjs document per list:
 
 ```text
+meta:   Y.Map                    // minReader?: the lowest DOC_SCHEMA that may edit the document
 name:   Y.Text
 order:  Y.Array<item_id>
 items:  Y.Map<item_id, Y.Map>   // {type: task|note, title, body?, done, due?, remind_at?, assignee?, repeat?}; title and body are Y.Text
@@ -103,6 +104,7 @@ people: Y.Map<member id, name>   // §3.7
   - **Ticking** a repeating task doesn't set `done`: `due` moves to the rule's first date after both the old `due` and today (`nextDue`), so missed dates are skipped and the next one is counted from the schedule, not the day it was ticked. `remind_at` moves to the same wall-clock time on the new date, in the time zone of the device that ticks (the document holds no zone). Two devices ticking it offline on the same day write the same values, so the tick lands once.
   - Clearing `due` also removes `repeat`. Views and reminders see only the current `due` and `remind_at`.
 - **Unknown `type`s** from a newer client are shown as text and kept.
+- **Document version.** The format this app reads and writes is `DOC_SCHEMA` (1), a constant in `list/doc.ts`; the document itself carries only `meta.minReader`, the lowest format that can still edit it safely, and a document without it counts as 1. `minReader` goes up only with a breaking change, one an older app's edits would corrupt (a restructuring). A new field or block type never raises it: older apps keep what they don't know. Below `minReader` the list is read-only (`ListDoc.updateNeeded` = `doc`): every mutator is a no-op, no snapshot is written, remote updates still apply, and the list view says "Update to edit this list". The same holds for a list whose log has an entry from a newer app (`log`, §8.1).
 - **Moving between lists** keeps the id: insert into the target, then delete from the source. If a crash left both, the copy in the list with the smallest id wins.
 - **Moving within a list** is delete + insert in `order`; reads skip repeats and unknown ids and append items missing from `order`.
 - **Mutators return `false`** for an item that no longer exists, since a sync can remove it under the UI.
@@ -245,6 +247,7 @@ interface Notifier {
 
 - **All HTTP and WebSocket traffic goes through Rust**, which holds the session cookie. No CORS, no webview cookies.
 - **Origin.** The Rust transport sends `Origin: tauri://localhost` on everything.
+- **Protocol level** (API reference: Protocol level). The Rust transport sends `Runer-Protocol` (`PROTOCOL_LEVEL` in `src-tauri/src/net.rs` and in client-core, both tested against `protocol/version.json`). Every response goes through one check (`data()` in `src/account/`): `426 client_too_old` means this app is too old, and a lower `Runer-Protocol` from the server (missing counts as 1) means the server is. Either sets `Account.update`: sync stops as `update-app` or `update-server` and the app shows "Update needed" or "This server needs an update" in place of everything else. Sign-in and sign-up show the same text.
 - **Login** signs the URL the client connected to, never one the server supplies (E2EE §3.4).
 - **Re-auth is silent**: the vault signs a new login when a session is lost or expired. If the server refuses it twice (`401 invalid_credentials`; once can be a stale challenge), the key changed or the account is gone: sync stops as `signed-out`, and the app shows a screen that clears this device and goes to sign-in with the account key. A network failure never does this.
 
@@ -362,6 +365,7 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 | Settings | Show/change account key, notifications, links to runer.app's privacy and support pages, name, appearance, sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
 | Help | What can be typed, from the parser's own examples |
 | Security warnings | Banner and detail for every `SecurityWarning` (§3.3) |
+| Update needed | The server can't serve this app (§5): "Update needed", with the restart button when the desktop updater has one ready, or "This server needs an update". Nothing else is shown |
 
 **Appearance** is a theme (Default, Harbor, Ember) and a mode (System, Light, Dark), for this device and not the account. It lives in the webview's `localStorage` (`appearance.svelte.ts` in `packages/ui`), outside `LocalStore`, because it holds before sign-in and is read synchronously before the first paint. The entry calls `startAppearance()`, which sets `data-theme` and `data-mode` (light or dark, resolved from the system setting for System) on the root element. The colors are tokens in `theme.css`, one block per theme and mode; a new theme is one more pair of blocks and a name in `THEMES`.
 
@@ -400,6 +404,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 - **A fork keeps nothing.** If `applyLog` meets a different entry at a known seq, it drops the batch and returns `log-fork`.
 - **`checkHead`** compares each head from `GET /groups` with the verified log: lower is `log-rollback`, a different hash is `log-fork`. A lower head alone is read once more first: it may predate one of our own appends, which the server takes before the vault applies it; it is reported only if still lower. Catch-up refetches from our own head, so a swap there is caught too.
 - **`applyLog` checks the genesis against the list id** (`WrongList`).
+- **An entry from a newer app** (E2EE §4.5) fails as `Unsupported` instead of its rule's code, only when a current member's signature on it checks out. Only the vault does this, not `validate_entry`, so the fixtures and the Go mirror are unchanged. `catchUp` records the list in `Account.newerLogs`, and the list stays read-only (§3.1) until the app is updated.
 - **The vault stores logs, not keys.** Logs are re-verified from genesis at startup, which reopens the keys; a log that no longer verifies is dropped and refetched. The one key from outside a log, a link invite's `K_e`, is stored on its own (`key/<account>/<list>/<epoch>`). A store whose cache key is gone is cleared.
 
 ---

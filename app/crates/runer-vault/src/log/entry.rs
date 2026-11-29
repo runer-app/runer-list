@@ -165,3 +165,22 @@ pub fn parse_entry(raw: &[u8], sig: &[u8]) -> Result<Entry, LogError> {
         r#type: w.r#type,
     })
 }
+
+/// The entry types this app knows (E2EE §4.2).
+const KNOWN_TYPES: [&str; 8] = ["create", "add", "remove", "leave", "rotate", "invite", "uninvite", "join"];
+
+/// The author of an entry a newer app made: a `v` other than 1 or a type this
+/// app doesn't know, read loosely (its format may be one this app can't
+/// parse), with a valid signature by the `author` it names. `None` for
+/// anything else. Whether that author may write to the log is the caller's
+/// check (E2EE §4.5): without it anyone could pass tampering off as news.
+pub fn newer_entry_author(raw: &[u8], sig: &[u8]) -> Option<Key> {
+    let serde_json::Value::Object(o) = serde_json::from_slice(raw).ok()? else { return None };
+    let v = o.get("v")?.as_u64()?;
+    let t = o.get("type")?.as_str()?;
+    if v == 1 && KNOWN_TYPES.contains(&t) {
+        return None;
+    }
+    let author: Key = decode_base64url_go(o.get("author")?.as_str()?).ok()?.try_into().ok()?;
+    (sig.len() == SIG_LEN && ed25519_verify(&author, raw, sig)).then_some(author)
+}

@@ -21,6 +21,9 @@ pub enum LogErrorCode {
     InviteNotOpen,
     InviteExpired,
     JoinProof,
+    /// Not a Go rule: a current member signed an entry this app can't read,
+    /// so a newer app made it (E2EE §4.5). Only the vault raises it.
+    Unsupported,
 }
 
 impl LogErrorCode {
@@ -45,6 +48,7 @@ impl LogErrorCode {
             C::InviteNotOpen => "InviteNotOpen",
             C::InviteExpired => "InviteExpired",
             C::JoinProof => "JoinProof",
+            C::Unsupported => "Unsupported",
         }
     }
 }

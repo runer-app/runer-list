@@ -6,7 +6,7 @@ A private list app: tasks and notes in lists you can share, end-to-end encrypted
 |---|---|
 | [`app/`](app) | The client: one Tauri 2 app for desktop and iOS. TypeScript core, Svelte UI, Rust crates for keys, crypto and membership logs |
 | [`server/`](server) | The server: Go and PostgreSQL, shipped as the Docker image `ghcr.io/runer-app/runer-api` |
-| [`protocol/`](protocol) | The conformance data both sides test against (`vectors/`, `log-fixtures/`). The rules they implement are in [docs/protocol/](docs/protocol) |
+| [`protocol/`](protocol) | The conformance data both sides test against (`vectors/`, `log-fixtures/`) and the protocol levels (`version.json`). The rules they implement are in [docs/protocol/](docs/protocol) |
 
 The protocol is implemented twice, in Go and in Rust, and the two must agree byte for byte. Both test suites read the same files in `protocol/`, so a protocol change lands in one pull request with both sides.
 

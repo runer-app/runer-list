@@ -40,6 +40,9 @@ type Options struct {
 	// InviteReadsPerIPPerMinute caps unauthenticated invite package reads;
 	// zero means DefaultInviteReadsPerIPPerMinute.
 	InviteReadsPerIPPerMinute int
+	// MinProtocolLevel is the lowest protocol level /v1 accepts; zero means
+	// the MinProtocolLevel constant. Only tests change it.
+	MinProtocolLevel int
 }
 
 // DefaultInviteReadsPerIPPerMinute is the default invite package read
@@ -47,8 +50,9 @@ type Options struct {
 const DefaultInviteReadsPerIPPerMinute = 30
 
 // New builds a fully wired Echo instance. Middleware order: RequestID,
-// Logger, Recover, body limit, security headers, then routes (Origin is
-// checked on the /v1 group).
+// the protocol level header, Logger, Recover, body limit, security headers,
+// then routes (Origin and the client's protocol level are checked on the /v1
+// group).
 // The sync relay listens for notifications from every instance until ctx
 // is done; New returns once it does, or the error if it can't.
 func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, error) {
@@ -60,6 +64,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	}
 	if opts.InviteReadsPerIPPerMinute == 0 {
 		opts.InviteReadsPerIPPerMinute = DefaultInviteReadsPerIPPerMinute
+	}
+	if opts.MinProtocolLevel == 0 {
+		opts.MinProtocolLevel = MinProtocolLevel
 	}
 	origin := opts.Origin
 
@@ -75,6 +82,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	e.IPExtractor = echo.ExtractIPFromXFFHeader(trust...)
 
 	e.Use(middleware.RequestID())
+	e.Use(advertiseProtocol)
 	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
 		// The route pattern, never the raw URI: paths carry credentials
 		// (GET /invites/{invite_id} — the id IS the invite credential).
@@ -125,6 +133,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 
 	v1 := e.Group("/v1")
 	v1.Use(auth.RequireOrigin(origin))
+	v1.Use(requireProtocol(opts.MinProtocolLevel))
 
 	requireSession := auth.RequireSession(sessions, accounts)
 

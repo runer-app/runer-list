@@ -1,6 +1,6 @@
 use crate::log::{
-    Entry, Key, LogError, LogState, Role, SignedEntry, WireEntry, WireEnvelope, encode_wire_entry, parse_entry,
-    validate_entry,
+    Entry, Key, LogError, LogErrorCode, LogState, Role, SignedEntry, WireEntry, WireEnvelope, encode_wire_entry,
+    newer_entry_author, parse_entry, validate_entry,
 };
 use crate::storage::{Keychain, MemoryKeychain, MemoryStore, StorageError, Store};
 use runer_crypto::SigningKeyPair;
@@ -989,7 +989,7 @@ fn verify(acct: &Account, list: &str, entries: &[SignedEntry]) -> Result<Verifie
             err.index = Some(i);
             err
         };
-        let entry = parse_entry(&e.raw, &e.sig).map_err(at)?;
+        let entry = parse_entry(&e.raw, &e.sig).map_err(|err| at(by_newer_app(state.as_ref(), e, err)))?;
         if hashes.is_empty()
             && let Some(ours) = usize::try_from(entry.seq).ok().and_then(|s| known.get(s))
         {
@@ -998,7 +998,7 @@ fn verify(acct: &Account, list: &str, entries: &[SignedEntry]) -> Result<Verifie
             }
             continue;
         }
-        let next = validate_entry(state.as_ref(), &entry).map_err(at)?;
+        let next = validate_entry(state.as_ref(), &entry).map_err(|err| at(by_newer_app(state.as_ref(), e, err)))?;
         writers.entry(next.epoch).or_default().extend(next.members.keys().copied());
         state = Some(next);
         events.extend(event_of(&entry));
@@ -1011,6 +1011,17 @@ fn verify(acct: &Account, list: &str, entries: &[SignedEntry]) -> Result<Verifie
         return Err(VaultError::WrongList);
     }
     Ok(Verified::New { state, hashes, events, applied, writers })
+}
+
+/// `err`, or `Unsupported` when a current member signed the entry and a
+/// newer app made it (E2EE §4.5). Either way nothing from the batch is kept.
+fn by_newer_app(state: Option<&LogState>, e: &SignedEntry, err: LogError) -> LogError {
+    match (state, newer_entry_author(&e.raw, &e.sig)) {
+        (Some(s), Some(author)) if s.members.contains_key(&author) => {
+            LogError::with(LogErrorCode::Unsupported, "made by a newer app")
+        }
+        _ => err,
+    }
 }
 
 /// Makes a verified batch the list's new state, and takes the keys it brings.

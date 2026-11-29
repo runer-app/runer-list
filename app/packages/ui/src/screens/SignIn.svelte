@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { updateNeeded } from '@runer/client-core';
   import { t } from '../messages.js';
   import Button from '../components/Button.svelte';
   import Centered from '../components/Centered.svelte';
@@ -19,7 +20,8 @@
     try {
       if (!(await signIn(words))) problem = t('signIn.typo');
     } catch (err) {
-      problem = err instanceof Error ? err.message : t('error.network');
+      const update = updateNeeded(err);
+      problem = update !== null ? t(`updateNeeded.${update}.lead`) : err instanceof Error ? err.message : t('error.network');
     } finally {
       busy = false;
     }

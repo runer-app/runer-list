@@ -32,9 +32,22 @@ export interface Ticked {
 }
 
 /**
+ * The document format this app reads and writes. A document whose
+ * `meta.minReader` is higher can't be edited safely here: it is shown
+ * read-only. `minReader` goes up only with a breaking change (one an older
+ * app's edits would corrupt), never for a new field or block type, which
+ * older apps keep as they are. A document without it counts as 1.
+ */
+export const DOC_SCHEMA = 1;
+
+/** Why a list can't be edited here: a newer document format (`doc`) or a log entry a newer app made (`log`). */
+export type UpdateNeeded = 'doc' | 'log';
+
+/**
  * The list document: typed operations over one Yjs doc.
  *
  * ```text
+ * meta:   Y.Map                   // minReader?: the lowest DOC_SCHEMA that may edit it
  * name:   Y.Text
  * order:  Y.Array<item_id>
  * items:  Y.Map<item_id, Y.Map>   // type, title, body?, done, due?, remind_at?, assignee?, repeat?
@@ -57,6 +70,9 @@ export class ListDoc {
   private readonly views: Y.Map<string[]>;
   /** What the people in the list are called, by member id. Any member may set any name. */
   private readonly peopleMap: Y.Map<string>;
+  private readonly meta: Y.Map<unknown>;
+  private newerLog = false;
+  private readonly lockListeners = new Set<() => void>();
   private readonly newId: () => string;
   private readonly today: () => string;
 
@@ -67,11 +83,30 @@ export class ListDoc {
     this.itemMap = doc.getMap<Y.Map<unknown>>('items');
     this.views = doc.getMap<string[]>('views');
     this.peopleMap = doc.getMap<string>('people');
+    this.meta = doc.getMap('meta');
     this.newId = opts.newId ?? (() => crypto.randomUUID());
     this.today = opts.today ?? (() => localDateString(new Date()));
   }
 
   // --- reading ---------------------------------------------------------
+
+  /**
+   * Set when this app is too old for the list; then every write below is a
+   * no-op (`false`, or `''` for a new item's id) and remote changes still
+   * apply, so nothing is lost.
+   */
+  get updateNeeded(): UpdateNeeded | undefined {
+    const min = this.meta.get('minReader');
+    if (typeof min === 'number' && min > DOC_SCHEMA) return 'doc';
+    return this.newerLog ? 'log' : undefined;
+  }
+
+  /** The list's log has an entry a newer app made (E2EE §4.5): it stays read-only until this app updates. */
+  setNewerLog(): void {
+    if (this.newerLog) return;
+    this.newerLog = true;
+    for (const fn of [...this.lockListeners]) fn();
+  }
 
   get name(): string {
     return this.nameText.toString();
@@ -98,6 +133,7 @@ export class ListDoc {
   }
 
   setViewOrder(view: string, ids: readonly string[]): void {
+    if (this.updateNeeded) return;
     this.views.set(view, [...ids]);
   }
 
@@ -118,7 +154,8 @@ export class ListDoc {
   }
 
   snapshot(listId: string): ListSnapshot {
-    return { id: listId, name: this.name, items: this.items(), people: this.people() };
+    const update = this.updateNeeded;
+    return { id: listId, name: this.name, items: this.items(), people: this.people(), ...(update ? { updateNeeded: update } : {}) };
   }
 
   /** Calls `fn` after every transaction that changed the list, local or remote. */
@@ -127,7 +164,11 @@ export class ListDoc {
       if (tr.changed.size > 0) fn();
     };
     this.doc.on('afterTransaction', handler);
-    return () => this.doc.off('afterTransaction', handler);
+    this.lockListeners.add(fn);
+    return () => {
+      this.doc.off('afterTransaction', handler);
+      this.lockListeners.delete(fn);
+    };
   }
 
   readable(listId: string): Readable<ListSnapshot> {
@@ -142,6 +183,7 @@ export class ListDoc {
   // --- writing ---------------------------------------------------------
 
   setName(name: string): void {
+    if (this.updateNeeded) return;
     this.doc.transact(() => diffInto(this.nameText, name));
   }
 
@@ -151,6 +193,7 @@ export class ListDoc {
    * a missing name, and would write the old one back.
    */
   setPerson(key: string, name: string): void {
+    if (this.updateNeeded) return;
     this.peopleMap.set(key, cleanName(name));
   }
 
@@ -247,7 +290,7 @@ export class ListDoc {
 
   /** Moves the item so it sits at `toIndex` among the visible items. */
   move(id: string, toIndex: number): boolean {
-    if (!this.itemMap.has(id)) return false;
+    if (this.updateNeeded || !this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.deleteFromOrder(id);
       this.insertAt(id, toIndex);
@@ -256,7 +299,7 @@ export class ListDoc {
   }
 
   remove(id: string): boolean {
-    if (!this.itemMap.has(id)) return false;
+    if (this.updateNeeded || !this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.deleteFromOrder(id);
       this.itemMap.delete(id);
@@ -273,7 +316,7 @@ export class ListDoc {
 
   /** Inserts an item under an existing id. No-op (false) if the id is already here. */
   importItem(id: string, fields: Record<string, unknown>, index?: number): boolean {
-    if (this.itemMap.has(id)) return false;
+    if (this.updateNeeded || this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.itemMap.set(id, toYMap(fields));
       this.insertAt(id, index);
@@ -297,6 +340,7 @@ export class ListDoc {
   }
 
   private create(fields: Record<string, unknown>, index: number | undefined): string {
+    if (this.updateNeeded) return '';
     const id = this.newId();
     this.doc.transact(() => {
       this.itemMap.set(id, toYMap(fields));
@@ -324,7 +368,7 @@ export class ListDoc {
 
   private edit(id: string, fn: (m: Y.Map<unknown>) => void): boolean {
     const m = this.itemMap.get(id);
-    if (m === undefined) return false;
+    if (m === undefined || this.updateNeeded) return false;
     this.doc.transact(() => fn(m));
     return true;
   }

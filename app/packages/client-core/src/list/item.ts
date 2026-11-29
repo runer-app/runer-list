@@ -31,6 +31,8 @@ export interface ListSnapshot {
   items: Item[];
   /** `ListDoc.people()`: names by member id. */
   people?: Record<string, string>;
+  /** Set when this app is too old to edit the list (`ListDoc.updateNeeded`): show it read-only. */
+  updateNeeded?: 'doc' | 'log';
 }
 
 export class ListError extends Error {

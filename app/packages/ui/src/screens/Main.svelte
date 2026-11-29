@@ -21,6 +21,7 @@
   import Help from './Help.svelte';
   import Settings from './Settings.svelte';
   import SignedOut from './SignedOut.svelte';
+  import UpdateNeeded from './UpdateNeeded.svelte';
   import Join from './Join.svelte';
   import Warnings from './Warnings.svelte';
   import Search from './Search.svelte';
@@ -134,7 +135,9 @@
   });
 </script>
 
-{#if connection === 'signed-out'}
+{#if connection === 'update-app' || connection === 'update-server'}
+  <UpdateNeeded kind={connection === 'update-app' ? 'app' : 'server'} {update} />
+{:else if connection === 'signed-out'}
   <SignedOut
     signIn={async () => {
       await core.signOut();

@@ -116,7 +116,9 @@ export type LogErrorCode =
   | 'InviteExpiry'
   | 'InviteNotOpen'
   | 'InviteExpired'
-  | 'JoinProof';
+  | 'JoinProof'
+  /** Not a Go rule: a current member signed an entry only a newer app can read (E2EE §4.5). */
+  | 'Unsupported';
 
 export type VaultErrorCode =
   | 'UnknownAccount'

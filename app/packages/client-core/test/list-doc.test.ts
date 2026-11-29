@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
-import { ListDoc, ListError, moveItem } from '../src/list/index.js';
+import { DOC_SCHEMA, ListDoc, ListError, moveItem } from '../src/list/index.js';
 
 let lists = 0;
 /** Each list gets its own id prefix, as random UUIDs would never collide across lists. */
@@ -276,5 +276,62 @@ describe('moveItem between lists', () => {
 
   it('is a no-op for an item that is nowhere', () => {
     expect(moveItem(mk(), mk(), 'ghost')).toBe(false);
+  });
+});
+
+describe('minReader', () => {
+  it('a document without it, or at this schema, is editable', () => {
+    const l = mk();
+    expect(l.updateNeeded).toBeUndefined();
+    l.doc.getMap('meta').set('minReader', DOC_SCHEMA);
+    expect(l.updateNeeded).toBeUndefined();
+    expect(l.addTask('Milk')).not.toBe('');
+  });
+
+  it('above this schema: read-only, writes nothing, and still takes remote changes', () => {
+    const { a, b, sync } = replicas();
+    const id = a.addTask('Milk');
+    a.setViewOrder('tasks', [id]);
+    a.doc.getMap('meta').set('minReader', DOC_SCHEMA + 1);
+    sync();
+    expect(b.updateNeeded).toBe('doc');
+    expect(b.snapshot('l').updateNeeded).toBe('doc');
+
+    let writes = 0;
+    b.doc.on('update', () => writes++);
+    expect(b.addTask('Bread')).toBe('');
+    expect(b.addNote('x')).toBe('');
+    expect(b.setTitle(id, 'Oat milk')).toBe(false);
+    expect(b.setBody(id, 'x')).toBe(false);
+    expect(b.toggleDone(id)).toBe(false);
+    expect(b.setDue(id, '2026-01-01')).toBe(false);
+    expect(b.setRepeat(id, null)).toBe(false);
+    expect(b.setReminder(id, null)).toBe(false);
+    expect(b.assign(id, null)).toBe(false);
+    expect(b.move(id, 0)).toBe(false);
+    expect(b.remove(id)).toBe(false);
+    expect(b.importItem('other', { type: 'task', title: 'x', done: false })).toBe(false);
+    expect(moveItem(b, mk(), id)).toBe(false);
+    b.setName('x');
+    b.setPerson('k', 'x');
+    b.setViewOrder('tasks', []);
+    expect(writes).toBe(0);
+    expect(titles(b)).toEqual(['Milk']);
+
+    // The newer app writes on (raw Yjs: this ListDoc would refuse, a is read-only too).
+    a.doc.getText('name').insert(0, 'Groceries');
+    Y.applyUpdate(b.doc, Y.encodeStateAsUpdate(a.doc));
+    expect(b.name).toBe('Groceries');
+    expect(writes).toBe(1); // that one is remote
+  });
+
+  it('a newer log makes the list read-only too, and tells subscribers', () => {
+    const l = mk();
+    let seen: string | undefined;
+    l.readable('l').subscribe((s) => (seen = s.updateNeeded));
+    expect(seen).toBeUndefined();
+    l.setNewerLog();
+    expect(seen).toBe('log');
+    expect(l.addTask('Milk')).toBe('');
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { Account } from '../src/account/account.js';
+import { Account, PROTOCOL_LEVEL, updateNeeded } from '../src/account/account.js';
 import type { ListDoc } from '../src/list/doc.js';
-import type { Platform, Transport } from '../src/platform/index.js';
+import type { HttpResponse, Platform, Transport } from '../src/platform/index.js';
 import { createInvite } from '../src/sync/members.js';
 import { Sync, type SyncOptions } from '../src/sync/sync.js';
 import { MemoryServer } from './platform-node/memory-server.js';
@@ -310,5 +310,80 @@ describe('sync engine', () => {
     await a.signOut();
     expect(await (a.account.platform.storage as MemoryLocalStore).dump()).toEqual([]);
     expect(await a.account.platform.vault.storedAccounts()).toEqual([]);
+  });
+});
+
+describe('protocol level', () => {
+  const state = (s: Sync): string => {
+    let v = '';
+    s.connection.subscribe((x) => (v = x))();
+    return v;
+  };
+
+  test('is the one in protocol/version.json', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const file = JSON.parse(await readFile(new URL('../../../../protocol/version.json', import.meta.url), 'utf8')) as { app: number };
+    expect(PROTOCOL_LEVEL).toBe(file.app);
+  });
+
+  /** `server.transport()` with every answer changed by `answer`. */
+  const answering = (answer: (r: HttpResponse) => HttpResponse): Transport => {
+    const t = server.transport();
+    return { request: async (...a) => answer(await t.request(...a)), openSocket: (p) => t.openSocket(p) };
+  };
+
+  test('a server that refuses this level stops sync and asks for an app update', async () => {
+    fresh();
+    const { sync } = await signedUp();
+    const tooOld: HttpResponse = { status: 426, headers: {}, body: { error: { code: 'client_too_old' } } };
+    const refused = answering(() => tooOld);
+    const old = await restarted(sync, { request: refused.request, openSocket: () => Promise.reject(new Error('426')) });
+    await until('update-app', () => state(old) === 'update-app');
+    expect(old.account.update.value).toBe('app');
+  });
+
+  test('a server below the app level asks for a server update; one without the header counts as level 1', async () => {
+    fresh();
+    const { sync } = await signedUp();
+    const level = (l: string) => answering((r) => ({ ...r, headers: { ...r.headers, 'runer-protocol': l } }));
+    let s = await restarted(sync, level(String(PROTOCOL_LEVEL)));
+    await until('online', () => state(s) === 'online');
+    await s.settled();
+    expect(s.account.update.value).toBeNull();
+
+    s = await restarted(s, level(String(PROTOCOL_LEVEL - 1)));
+    await until('update-server', () => state(s) === 'update-server');
+    expect(updateNeeded(await s.account.request('GET', '/v1/account').catch((e: unknown) => e))).toBe('server');
+  });
+});
+
+describe('a list this app is too old for', () => {
+  test('minReader above our schema: read-only on that device, still syncing, nothing sent', async () => {
+    fresh();
+    const [a, b] = await twoDevices();
+    const list = await a.createList('Groceries');
+    a.doc(list)!.addTask('milk');
+    // What a newer app's restructuring would write.
+    a.doc(list)!.doc.getMap('meta').set('minReader', 2);
+    await until('minReader on b', () => b.doc(list)?.updateNeeded === 'doc');
+    await b.settled();
+
+    let sent = 0;
+    b.doc(list)!.doc.on('update', (_u: Uint8Array, origin: unknown) => void (origin === null && sent++));
+    expect(b.doc(list)!.addTask('bread')).toBe('');
+    // The newer app writes on (raw Yjs: a's ListDoc is read-only too).
+    a.doc(list)!.doc.getText('name').insert(0, 'My ');
+    await until('the rename on b', () => b.doc(list)!.name === 'My Groceries');
+    await Promise.all([a.settled(), b.settled()]);
+    expect(sent).toBe(0);
+    expect(titles(a.doc(list))).toEqual(['milk']);
+  });
+
+  test('a newer log entry: the list goes read-only', async () => {
+    fresh();
+    const { sync: a } = await signedUp();
+    const list = await a.createList('Groceries');
+    a.account.newerLogs.set(new Set([list]));
+    expect(a.doc(list)!.updateNeeded).toBe('log');
   });
 });

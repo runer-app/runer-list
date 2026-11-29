@@ -1,7 +1,7 @@
 //! The `net` commands: the `Transport`. All HTTP and
 //! WebSocket traffic goes through here, which holds the session cookie (the
 //! webview never sees it) and sends the one `Origin` the server accepts on
-//! every request and the upgrade.
+//! every request and the upgrade, with the protocol level the app speaks.
 //!
 //! The cookie jar is our own, keyed by the server's origin: the server's
 //! session cookie is `Secure` (server/README.md), and a browser-style jar
@@ -25,6 +25,11 @@ use url::Url;
 
 /// The server's `ORIGIN` setting must equal this (server/README.md).
 const APP_ORIGIN: &str = "tauri://localhost";
+
+/// The protocol level this app speaks (API reference: Protocol level), as
+/// `protocol/version.json` has it; client-core's `PROTOCOL_LEVEL` is the same.
+const PROTOCOL_LEVEL: &str = "1";
+const PROTOCOL_HEADER: &str = "runer-protocol";
 
 /// The server pings every 30 s (sync protocol §2), so a socket quiet for this long is dead
 /// even if nothing closed it: three pings are missing.
@@ -119,7 +124,8 @@ pub async fn net_request(
     let url = endpoint(&server, &path)?;
     let method =
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| Error::new("bad-request", e.to_string()))?;
-    let mut req = net.client.request(method, url.clone()).header(ORIGIN, APP_ORIGIN);
+    let mut req =
+        net.client.request(method, url.clone()).header(ORIGIN, APP_ORIGIN).header(PROTOCOL_HEADER, PROTOCOL_LEVEL);
     if let Some(c) = net.jar.header(&url) {
         req = req.header(COOKIE, c);
     }
@@ -158,6 +164,7 @@ pub async fn net_socket_open(
     ws.set_scheme(if http.scheme() == "https" { "wss" } else { "ws" }).map_err(|()| network("bad scheme"))?;
     let mut req = ws.as_str().into_client_request().map_err(network)?;
     req.headers_mut().insert(ORIGIN, HeaderValue::from_static(APP_ORIGIN));
+    req.headers_mut().insert(PROTOCOL_HEADER, HeaderValue::from_static(PROTOCOL_LEVEL));
     if let Some(c) = net.jar.header(&http) {
         req.headers_mut().insert(COOKIE, c);
     }
@@ -244,6 +251,13 @@ mod tests {
     use futures_util::stream;
 
     type Frame = tungstenite::Result<Message>;
+
+    #[test]
+    fn the_protocol_level_is_the_one_in_the_version_file() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../../protocol/version.json")).expect("version.json");
+        assert_eq!(file["app"].to_string(), PROTOCOL_LEVEL);
+    }
 
     fn read<S: Stream<Item = Frame> + Unpin>(frames: S, silence: Duration, write_failed: &Notify) -> (u16, String) {
         tauri::async_runtime::block_on(read_until_closed(frames, silence, write_failed, |_| true))

@@ -22,9 +22,10 @@
 GET wss://host/v1/sync
 Cookie: session=…
 Origin: tauri://localhost   (the server's configured ORIGIN)
+Runer-Protocol: 1           (the client's protocol level, API reference: Protocol level)
 ```
 
-- `401` without a valid session, `403` on an `Origin` mismatch, `503` when the server can't deliver live updates right now: retry with the usual backoff.
+- `426` `client_too_old` below the server's minimum protocol level: the app must update, so don't retry. `401` without a valid session, `403` on an `Origin` mismatch, `503` when the server can't deliver live updates right now: retry with the usual backoff.
 - The server pings every 30 s and closes a connection with no pong for 60 s. A client that receives nothing for 90 s, pings included, treats the connection as dead and reconnects.
 - The session is re-checked on every frame and every ping; a connection whose session ended gets `bye` `session-revoked`.
 - A client that stops reading is disconnected rather than slowing anyone else; it recovers through catch-up.

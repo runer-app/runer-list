@@ -273,6 +273,13 @@ const en = {
 
   'update.ready': 'A new version is ready.',
   'update.restart': 'Restart to update',
+  'updateNeeded.app.title': 'Update needed',
+  'updateNeeded.app.lead': 'This version of {product} is too old for its server. Update the app to carry on. Your lists are safe on this device and on the server.',
+  'updateNeeded.app.how': 'On a computer, {product} updates itself when it starts. On iPhone, update it from the App Store or TestFlight.',
+  'updateNeeded.server.title': 'This server needs an update',
+  'updateNeeded.server.lead': 'Your server runs an older version than this app needs. Ask its admin to update it. Your lists are safe in the meantime.',
+  'list.updateNeeded.doc': 'A newer version of {product} changed this list. Update to edit this list.',
+  'list.updateNeeded.log': 'Update to see this list’s latest changes.',
   'update.failed': 'The update couldn’t be installed. It will be tried again on the next start.',
 
   'warning.banner.one': 'A security warning needs your attention.',

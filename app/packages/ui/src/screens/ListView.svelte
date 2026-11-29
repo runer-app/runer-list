@@ -139,8 +139,15 @@
   <h1><button class="name" onclick={startRename} title={t('list.rename')}>{content.name || t('list.untitled')}</button></h1>
 {/if}
 
+{#if content.updateNeeded}
+  <p class="update-needed" role="status">{t(`list.updateNeeded.${content.updateNeeded}`)}</p>
+{/if}
+
 {#key id}
-  <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} />
+  <!-- Read-only while this app is too old for the list: the document refuses writes anyway. -->
+  <div inert={content.updateNeeded !== undefined}>
+    <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} />
+  </div>
 {/key}
 
 {#if sharing}
@@ -148,6 +155,14 @@
 {/if}
 
 <style>
+  .update-needed {
+    margin: 0 0 20px;
+    padding: 8px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    background: var(--bg-sidebar);
+    font-size: 13px;
+  }
   /* The sidebar is the way around on desktop; the back button is for phones. */
   .up {
     display: none;

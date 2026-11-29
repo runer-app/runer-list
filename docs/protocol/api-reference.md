@@ -10,6 +10,16 @@ Everything is under `/v1` except `/healthz` and `/join`. The protocol behind the
 - **Auth:** the `session` cookie from `/auth/login`. 🔒 in the tables below means a session is required.
 - **Origin:** every `POST`/`PUT`/`PATCH`/`DELETE` and the WebSocket upgrade must send `Origin: <ORIGIN>`.
 - **Body size:** 1 MiB maximum for HTTP bodies. WebSocket frames have their own limits.
+- **Protocol level:** see below.
+
+## Protocol level
+
+An integer that goes up only when the HTTP or WebSocket API breaks, never for an addition old clients can ignore. The levels are in [`protocol/version.json`](../../protocol/version.json): `app` (what the app speaks), `server` (what the server speaks) and `serverMin` (the lowest level the server accepts).
+
+- The client sends `Runer-Protocol: <level>` on every request and on the WebSocket upgrade. A request without it is level 0: an app from before levels.
+- Below the server's minimum, every `/v1` request (the upgrade too) gets `426` `client_too_old`. The app must update; it stops and says so.
+- The server sends `Runer-Protocol: <level>` on every response, `/healthz` included. A client that speaks a higher level than the server advertises says the server needs an update and stops. A server without the header is from before levels and speaks level 1.
+- The client sends only the level: no app version or platform.
 
 ## Endpoints
 
@@ -94,5 +104,6 @@ Two kinds of invite ([E2EE §6](./e2ee-protocol.md)). A **link invite** is consu
 | 409 | `conflict` | Log head moved (refetch and retry), stale `bundle_gen` or `settings_gen`, already exists |
 | 410 | `invite_not_usable` | Invite expired, revoked, consumed, or voided by a new epoch |
 | 413 | `too_large` | Size limit |
+| 426 | `client_too_old` | The request's `Runer-Protocol` level (missing = 0) is below the server's minimum: update the app ([Protocol level](#protocol-level)) |
 | 429 | `rate_limited` | Slow down |
 | 500 | `internal` | Server bug; the details are only in the server log |

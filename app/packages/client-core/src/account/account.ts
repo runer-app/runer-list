@@ -23,6 +23,23 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The protocol level this app speaks, sent on every request by the
+ * transport (API reference: Protocol level), as `protocol/version.json` has
+ * it. It moves only when the HTTP or WebSocket API breaks.
+ */
+export const PROTOCOL_LEVEL = 1;
+
+/**
+ * The server can't serve this app: `client_too_old` (a 426: the app must
+ * update) or `server_too_old` (the server advertises a lower level than
+ * this app speaks: its admin must update it). Nothing else will work.
+ */
+export function updateNeeded(e: unknown): 'app' | 'server' | null {
+  if (!(e instanceof ApiError)) return null;
+  return e.code === 'client_too_old' ? 'app' : e.code === 'server_too_old' ? 'server' : null;
+}
+
 interface LoginResult {
   bundle_gen: number;
   inbox_id: ListId;
@@ -79,6 +96,10 @@ export class Account {
   readonly name = new Writable<string>('');
   /** The account's settings as this device knows them; `{v}` alone until one is set. */
   readonly settings = new Writable<AccountSettings>({ v: SETTINGS_VERSION });
+  /** Set once the server can't serve this app (`updateNeeded`): sync stops and the UI asks for the update. */
+  readonly update = new Writable<'app' | 'server' | null>(null);
+  /** Lists whose log has an entry a newer app made (E2EE §4.5), seen since this app started: they stay read-only. */
+  readonly newerLogs = new Writable<ReadonlySet<ListId>>(new Set());
   /** What `changeSettings` changed and the server hasn't taken yet. */
   private unsentSettings: AccountSettingsChange | null = null;
   private settingsRetry: ReturnType<typeof setTimeout> | undefined;
@@ -215,13 +236,19 @@ export class Account {
    * the account is gone, and the user signs in again with the words.
    */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const send = () => this.platform.transport.request(method, path, body);
-    let res = await send();
-    if (res.status === 401) {
-      await this.reauth();
-      res = await send();
+    try {
+      const send = () => this.platform.transport.request(method, path, body);
+      let res = await send();
+      if (res.status === 401) {
+        await this.reauth();
+        res = await send();
+      }
+      return await data<T>(res);
+    } catch (e) {
+      const update = updateNeeded(e);
+      if (update !== null && this.update.value === null) this.update.set(update);
+      throw e;
     }
-    return data<T>(res);
   }
 
   /** Fetches and opens the Identity Bundle; a lower `bundle_gen` than seen becomes a warning. */
@@ -437,8 +464,14 @@ async function loginWith(platform: Platform, account: AccountHandle, authPub: Ui
   return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig) }));
 }
 
-async function data<T>(res: Promise<{ status: number; body: unknown }> | { status: number; body: unknown }): Promise<T> {
-  const { status, body } = await res;
+type Response = { status: number; headers?: Record<string, string>; body: unknown };
+
+/** The `data` of a 2xx answer; anything else throws an `ApiError`. */
+async function data<T>(res: Promise<Response> | Response): Promise<T> {
+  const { status, headers, body } = await res;
+  // A server from before levels sends no header and speaks level 1.
+  const level = Number(headers?.['runer-protocol'] ?? 1);
+  if (level < PROTOCOL_LEVEL) throw new ApiError(status, 'server_too_old', `the server speaks protocol level ${level}, this app ${PROTOCOL_LEVEL}`);
   if (status >= 200 && status < 300) return (body as { data: T }).data;
   const err = (body as { error?: { code?: string; message?: string } } | undefined)?.error;
   throw new ApiError(status, err?.code ?? 'unknown', err?.message ?? `HTTP ${status}`);

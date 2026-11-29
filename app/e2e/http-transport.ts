@@ -1,16 +1,20 @@
-import type { HttpResponse, Socket, Transport } from '@runer/client-core';
+import { PROTOCOL_LEVEL, type HttpResponse, type Socket, type Transport } from '@runer/client-core';
 
 /** The `Origin` the app sends (`APP_ORIGIN` in `src-tauri/src/net.rs`); the server under test must have it as `ORIGIN`. */
 const ORIGIN = 'tauri://localhost';
 
 /**
- * HTTP and WebSocket to a real server, as the Tauri shell does it (`src-tauri/src/net.rs`): `Origin` on every
- * request and upgrade, the session cookie kept per transport, a JSON body only when the response says JSON.
+ * HTTP and WebSocket to a real server, as the Tauri shell does it (`src-tauri/src/net.rs`): `Origin` and the protocol
+ * level on every request and upgrade, the session cookie kept per transport, a JSON body only when the response says JSON.
  */
 export function httpTransport(server: string): Transport {
   const jar = new Map<string, string>();
   const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-  const headers = (): Record<string, string> => ({ Origin: ORIGIN, ...(jar.size > 0 ? { Cookie: cookie() } : {}) });
+  const headers = (): Record<string, string> => ({
+    Origin: ORIGIN,
+    'Runer-Protocol': String(PROTOCOL_LEVEL),
+    ...(jar.size > 0 ? { Cookie: cookie() } : {}),
+  });
 
   return {
     async request(method, path, body): Promise<HttpResponse> {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { VaultError } from '@runer/client-core';
+  import { updateNeeded, VaultError } from '@runer/client-core';
   import { t } from '../messages.js';
   import Button from '../components/Button.svelte';
   import Centered from '../components/Centered.svelte';
@@ -7,7 +7,8 @@
   let { error, retry }: { error: unknown; retry: () => void } = $props();
 
   const keychain = $derived(error instanceof VaultError && error.code === 'Storage' && /keychain/i.test(error.message));
-  const detail = $derived(error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error));
+  const update = $derived(updateNeeded(error));
+  const detail = $derived(update !== null ? t(`updateNeeded.${update}.lead`) : error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error));
 </script>
 
 <Centered>

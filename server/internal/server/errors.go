@@ -100,6 +100,8 @@ func statusCode(code int) string {
 		return "rate_limited"
 	case http.StatusRequestEntityTooLarge:
 		return "too_large"
+	case http.StatusUpgradeRequired:
+		return "client_too_old"
 	default:
 		return "error"
 	}
