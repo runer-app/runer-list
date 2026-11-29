@@ -2,7 +2,7 @@
 
 ## Before you start
 
-Open an issue first for anything larger than a small fix, so the approach is agreed before you write it. Security problems go through [SECURITY.md](SECURITY.md), not issues.
+Code contributions aren't accepted for now. Bug reports and ideas are welcome at support@runer.app. Security problems go through [SECURITY.md](SECURITY.md), not issues.
 
 ## Working on the code
 
