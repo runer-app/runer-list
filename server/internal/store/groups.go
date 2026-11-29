@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"runer-api/internal/limits"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -95,12 +97,31 @@ func scanGroup(row pgx.Row) (Group, error) {
 // creator's owner membership, atomically. entry.GroupID is the caller-computed
 // SHA-256 of the genesis entry bytes (E2EE §4.1: "group id = SHA-256(genesis
 // entry bytes)"). creatorKey is the identity key that signed the genesis.
-func (g *Groups) CreateGenesis(ctx context.Context, entry LogEntry, creatorAccountID string, creatorKey []byte) (Group, error) {
+// The creator may own at most maxOwned lists besides its Inbox, counted
+// under a lock on its account row so concurrent creates can't both pass.
+func (g *Groups) CreateGenesis(ctx context.Context, entry LogEntry, creatorAccountID string, creatorKey []byte, maxOwned int) (Group, error) {
 	tx, err := g.pool.Begin(ctx)
 	if err != nil {
 		return Group{}, fmt.Errorf("begin create genesis: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var inbox *string
+	err = tx.QueryRow(ctx, `SELECT inbox_id FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, creatorAccountID).Scan(&inbox)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Group{}, ErrConflict // the account is gone, as requireAccountKey would say
+	}
+	if err != nil {
+		return Group{}, fmt.Errorf("lock account: %w", err)
+	}
+	var owned int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships
+		WHERE account_id = $1 AND role = 'owner' AND group_id IS DISTINCT FROM $2`, creatorAccountID, inbox).Scan(&owned); err != nil {
+		return Group{}, fmt.Errorf("count owned lists: %w", err)
+	}
+	if owned >= maxOwned {
+		return Group{}, &limits.Reached{Err: limits.ErrListLimit, Limit: maxOwned}
+	}
 
 	created, err := insertGenesis(ctx, tx, entry, creatorAccountID, creatorKey)
 	if err != nil {

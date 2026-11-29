@@ -10,7 +10,7 @@
  */
 
 import * as Y from 'yjs';
-import { loginRefused, type Account } from '../account/account.js';
+import { ApiError, loginRefused, type Account } from '../account/account.js';
 import { ListDoc } from '../list/doc.js';
 import type { Socket } from '../platform/index.js';
 import { Writable, type Readable } from '../readable.js';
@@ -105,6 +105,8 @@ export class Sync {
   private socket: Socket | null = null;
   /** Sent and not yet acknowledged, by `cid`. Snapshots carry what they cover. */
   private readonly inflight = new Map<string, OutboxItem & { coversSeq?: number }>();
+  /** Writes waiting for room in flight (`MAX_INFLIGHT`), oldest first. */
+  private waiting: (OutboxItem & { coversSeq?: number })[] = [];
   /** Lists made here that the server hasn't accepted yet, with their genesis. They aren't subscribed and nothing of theirs is sent until it has. */
   private readonly unannounced = new Map<ListId, WireEntry>();
   /** Lists being left on this device: our own leave makes the server drop them, which is no news to us. */
@@ -226,18 +228,29 @@ export class Sync {
     this.state.set('signed-out');
   }
 
-  /** Creates a list with this name; it is usable at once, also offline, and syncs like any other once the server has it. */
+  /**
+   * Creates a list with this name; it is usable at once, also offline, and syncs like any other once the server has it.
+   * Rejects with the `ApiError` when the server refuses it for the account's list limit (`list_limit`); the list is
+   * gone then. One made offline that meets the limit later stays on this device until there is room.
+   */
   async createList(name: string): Promise<ListId> {
     const { state, genesis } = await newList(this.account);
     const { id } = state;
+    let refused: ApiError | undefined;
     await this.run(async () => {
       await this.store.create(id, genesis);
       this.unannounced.set(id, genesis);
       const r = await this.addReplica(id);
       r.doc.setName(name);
       // Known to be offline: don't wait on a request that can't get through; the next connect announces it.
-      if (this.state.value !== 'offline') await this.announce();
+      if (this.state.value === 'offline') return;
+      const e = (await this.announce()).get(id);
+      if (e instanceof ApiError && e.code === 'list_limit') {
+        refused = e;
+        await this.forget(id);
+      }
     });
+    if (refused !== undefined) throw refused;
     return id;
   }
 
@@ -257,7 +270,11 @@ export class Sync {
   /** Owner only: deletes the list for everyone. */
   async deleteList(list: ListId): Promise<void> {
     await deleteList(this.account, list);
-    await this.run(() => this.forget(list));
+    await this.run(async () => {
+      await this.forget(list);
+      // Room for a list made here that the server refused for the limit.
+      if (this.unannounced.size > 0 && this.state.value !== 'offline') await this.announce();
+    });
   }
 
   /** Any member but the owner: leaves the list and forgets it here. */
@@ -292,6 +309,7 @@ export class Sync {
         this.reconcileQueued ||
         this.unannounced.size > 0 ||
         this.inflight.size > 0 ||
+        this.waiting.length > 0 ||
         [...this.replicas.values()].some((r) => r.catchingUp || r.local.length > 0) ||
         (await this.store.outbox()).length > 0;
       // Something queued meanwhile (a connect that just came up subscribes on the queue): look again.
@@ -387,6 +405,8 @@ export class Sync {
     this.replicas.delete(list);
     this.unannounced.delete(list);
     for (const [cid, item] of this.inflight) if (item.list === list) this.inflight.delete(cid);
+    this.waiting = this.waiting.filter((i) => i.list !== list);
+    this.next();
     this.socket?.send({ t: 'unsub', lists: [{ list }] });
     await this.store.forget(list);
     await this.account.platform.vault.forgetList(this.account.handle, list).catch(() => undefined);
@@ -398,21 +418,31 @@ export class Sync {
    * then subscribes them and sends what was written in them meanwhile. One
    * that fails stays for the next connect or reconcile.
    */
-  private async announce(): Promise<void> {
+  private async announce(): Promise<Map<ListId, unknown>> {
+    const failed = new Map<ListId, unknown>();
     for (const [list, genesis] of [...this.unannounced]) {
       try {
         await announceList(this.account, genesis);
       } catch (e) {
         this.opts.log(`sync: creating ${list} on the server failed: ${logReason(e)}`);
+        failed.set(list, e);
+        const r = this.replicas.get(list);
+        if (e instanceof ApiError && e.code === 'list_limit' && r !== undefined && !r.doc.noRoom) {
+          // Kept here read-only until there is room; then the next announce takes it and unlocks it.
+          r.doc.setNoRoom(true);
+          this.account.noRoom(list, r.doc.name, e.limit ?? 0);
+        }
         continue;
       }
       await this.store.announced(list);
       this.unannounced.delete(list);
       const r = this.replicas.get(list);
       if (r === undefined) continue;
+      r.doc.setNoRoom(false);
       this.subscribe([r]);
       for (const item of await this.store.outbox(list)) this.send(item);
     }
+    return failed;
   }
 
   /** A `group` frame, a reconnect or the hourly timer: verify every log against the server (E2EE §4.4). */
@@ -534,6 +564,7 @@ export class Sync {
   private socketGone(): void {
     this.socket = null;
     this.inflight.clear();
+    this.waiting = [];
     for (const r of this.replicas.values()) r.catchingUp = r.synced = false;
     if (this.state.value !== 'signed-out') {
       this.state.set('offline');
@@ -589,10 +620,20 @@ export class Sync {
     this.send(item);
   }
 
+  /**
+   * Sends a write, or queues it while `MAX_INFLIGHT` are in flight: a whole outbox sent at once would be refused by
+   * the server's rate limits (Sync §6), and in a burst by its flood guard, whose refusal names no write to retry.
+   */
   private send(item: OutboxItem & { coversSeq?: number }): void {
     if (this.socket === null || this.unannounced.has(item.list)) return;
+    if (this.inflight.size >= MAX_INFLIGHT) return void this.waiting.push(item);
     this.inflight.set(item.cid, item);
-    this.socket.send({ t: item.coversSeq === undefined ? 'update' : 'snapshot', cid: item.cid, ...item.msg });
+    this.socket.send(writeFrame(item));
+  }
+
+  /** Room in flight: the next waiting writes go. */
+  private next(): void {
+    while (this.inflight.size < MAX_INFLIGHT && this.waiting.length > 0) this.send(this.waiting.shift()!);
   }
 
   /** Sync §7: after enough has accumulated, and after a random wait, upload the full state. */
@@ -723,6 +764,7 @@ export class Sync {
     const item = this.inflight.get(cid);
     if (item === undefined) return;
     this.inflight.delete(cid);
+    this.next();
     const r = this.replicas.get(item.list);
     if (item.coversSeq !== undefined) {
       await this.store.compact(item.list, item.coversSeq, item.msg);
@@ -753,14 +795,20 @@ export class Sync {
       if (f.code === 'forbidden' || f.code === 'bad-request') this.reconcileSoon();
       return;
     }
+    if (f.code === 'rate-limited' && item.coversSeq === undefined) {
+      // Keeps its place in flight and goes again in a second, on this socket if it is still open; a new one resends the outbox.
+      const socket = this.socket;
+      setTimeout(() => {
+        if (this.socket === socket && this.inflight.get(item.cid) === item) socket?.send(writeFrame(item));
+      }, 1000);
+      return;
+    }
     this.inflight.delete(item.cid);
+    this.next();
     if (item.coversSeq !== undefined) return; // a snapshot is only a cache; the next one will do
     switch (f.code) {
       case 'stale-epoch':
         return this.reseal(item.list);
-      case 'rate-limited':
-        setTimeout(() => void this.run(async () => this.send(item)), 1000);
-        return;
       case 'forbidden':
         // Not a member any more, the list is gone, or our identity changed: the write can never land.
         await this.store.dropOutbox(item);
@@ -788,7 +836,16 @@ export class Sync {
     }
     await this.store.requeue(old, fresh);
     for (const o of old) this.inflight.delete(o.cid);
+    const gone = new Set(old.map((o) => o.cid));
+    this.waiting = this.waiting.filter((i) => !gone.has(i.cid));
     // Items already under the current epoch were rejected by a server that is ahead of the log it serves; they go again on reconnect.
     for (const item of fresh) this.send(item);
   }
+}
+
+/** Writes in flight at once on a socket, well under the server's per-socket limits (Sync §6). */
+const MAX_INFLIGHT = 20;
+
+function writeFrame(item: OutboxItem & { coversSeq?: number }): Record<string, unknown> {
+  return { t: item.coversSeq === undefined ? 'update' : 'snapshot', cid: item.cid, ...item.msg };
 }

@@ -33,6 +33,8 @@ export interface ListSnapshot {
   people?: Record<string, string>;
   /** Set when this app is too old to edit the list (`ListDoc.updateNeeded`): show it read-only. */
   updateNeeded?: 'doc' | 'log';
+  /** Set while the server refuses the list for the account's list limit (`ListDoc.noRoom`): show it read-only. */
+  noRoom?: true;
 }
 
 export class ListError extends Error {

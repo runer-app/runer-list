@@ -2,7 +2,7 @@
   import { toBase64url, type ClientCore, type ListId, type PublicIdentity } from '@runer/client-core';
   import { fromStore } from 'svelte/store';
   import { instantLabel } from '../dates.js';
-  import { t } from '../messages.js';
+  import { limitMessage, t } from '../messages.js';
   import { allNames, idOf, initialOf, nameOf } from '../people.js';
   import Avatar from '../components/Avatar.svelte';
   import Confirm from '../components/Confirm.svelte';
@@ -50,8 +50,8 @@
     error = '';
     try {
       await fn();
-    } catch {
-      error = t('share.failed');
+    } catch (e) {
+      error = limitMessage(e) ?? t('share.failed');
     } finally {
       busy = false;
     }

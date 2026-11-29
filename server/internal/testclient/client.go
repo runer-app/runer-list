@@ -84,6 +84,10 @@ type APIError struct {
 	Status int
 	Code   string
 	Msg    string
+	// Limit is the plan limit a list_limit or member_limit names.
+	Limit int
+	// RetryAfter is the Retry-After header, if any.
+	RetryAfter string
 }
 
 func (e *APIError) Error() string {
@@ -131,10 +135,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			Error struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
+				Limit   int    `json:"limit"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(respBody, &envelope)
-		return &APIError{Status: resp.StatusCode, Code: envelope.Error.Code, Msg: envelope.Error.Message}
+		return &APIError{
+			Status: resp.StatusCode, Code: envelope.Error.Code, Msg: envelope.Error.Message,
+			Limit: envelope.Error.Limit, RetryAfter: resp.Header.Get("Retry-After"),
+		}
 	}
 
 	if out == nil || len(respBody) == 0 {

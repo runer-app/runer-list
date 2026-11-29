@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 )
 
@@ -24,10 +25,11 @@ type Service struct {
 	groups   *store.Groups
 	accounts *store.Accounts
 	notifier Notifier // nil is fine: skips live-connection side effects (e.g. in tests)
+	plan     limits.Plan
 }
 
-func NewService(groups *store.Groups, accounts *store.Accounts, notifier Notifier) *Service {
-	return &Service{groups: groups, accounts: accounts, notifier: notifier}
+func NewService(groups *store.Groups, accounts *store.Accounts, notifier Notifier, plan limits.Plan) *Service {
+	return &Service{groups: groups, accounts: accounts, notifier: notifier, plan: plan}
 }
 
 // CreateGroup validates a genesis entry and creates the list. Enforced
@@ -42,7 +44,7 @@ func (s *Service) CreateGroup(ctx context.Context, callerAccountID string, raw, 
 	if err != nil {
 		return store.Group{}, err
 	}
-	grp, err := s.groups.CreateGenesis(ctx, genesis, caller.ID, caller.IdentitySignPub)
+	grp, err := s.groups.CreateGenesis(ctx, genesis, caller.ID, caller.IdentitySignPub, s.plan.ListsPerAccount)
 	if err != nil {
 		return store.Group{}, err
 	}
@@ -150,6 +152,9 @@ func (s *Service) AppendEntry(ctx context.Context, callerAccountID, groupID stri
 	if err := checkInviteClock(entry, state); err != nil {
 		return store.Group{}, err
 	}
+	if err := checkPeople(entry, state, s.plan.PeoplePerList, time.Now()); err != nil {
+		return store.Group{}, err
+	}
 
 	diff, err := s.buildDiff(ctx, entry, members)
 	if err != nil {
@@ -248,6 +253,34 @@ func checkInviteClock(entry Entry, state State) error {
 		if now.After(state.Invites[b64(entry.Invite)].Expires) {
 			return ErrInviteExpired
 		}
+	}
+	return nil
+}
+
+// checkPeople is the people-per-list limit: the members besides the owner
+// plus the open invites, which hold a place each, so the owner meets the
+// limit when inviting and the invitee never at the join. Only an entry that
+// adds someone is refused, so a list already over the limit keeps working.
+// A join fills its invite's place and is refused only in a list that was
+// over before the limit. Like checkInviteClock, not a replay rule: the
+// head compare-and-swap keeps state current until the append commits.
+func checkPeople(entry Entry, state State, limit int, now time.Time) error {
+	members := len(state.Members) - 1
+	held := 0
+	for _, inv := range state.Invites {
+		if inv.Open && now.Before(inv.Expires) {
+			held++
+		}
+	}
+	over := false
+	switch entry.Type {
+	case TypeAdd, TypeInvite:
+		over = members+held+1 > limit
+	case TypeJoin:
+		over = members+1 > limit
+	}
+	if over {
+		return &limits.Reached{Err: limits.ErrMemberLimit, Limit: limit}
 	}
 	return nil
 }

@@ -72,6 +72,7 @@ export class ListDoc {
   private readonly peopleMap: Y.Map<string>;
   private readonly meta: Y.Map<unknown>;
   private newerLog = false;
+  private refusedForRoom = false;
   private readonly lockListeners = new Set<() => void>();
   private readonly newId: () => string;
   private readonly today: () => string;
@@ -99,6 +100,25 @@ export class ListDoc {
     const min = this.meta.get('minReader');
     if (typeof min === 'number' && min > DOC_SCHEMA) return 'doc';
     return this.newerLog ? 'log' : undefined;
+  }
+
+  /**
+   * The server refused the list for the account's list limit (`list_limit`): it stays on this device read-only until
+   * there is room and the server takes it.
+   */
+  get noRoom(): boolean {
+    return this.refusedForRoom;
+  }
+
+  setNoRoom(locked: boolean): void {
+    if (this.refusedForRoom === locked) return;
+    this.refusedForRoom = locked;
+    for (const fn of [...this.lockListeners]) fn();
+  }
+
+  /** No write lands: the app is too old for the list, or the list is waiting for room. */
+  private get readOnly(): boolean {
+    return this.updateNeeded !== undefined || this.refusedForRoom;
   }
 
   /** The list's log has an entry a newer app made (E2EE §4.5): it stays read-only until this app updates. */
@@ -133,7 +153,7 @@ export class ListDoc {
   }
 
   setViewOrder(view: string, ids: readonly string[]): void {
-    if (this.updateNeeded) return;
+    if (this.readOnly) return;
     this.views.set(view, [...ids]);
   }
 
@@ -155,7 +175,14 @@ export class ListDoc {
 
   snapshot(listId: string): ListSnapshot {
     const update = this.updateNeeded;
-    return { id: listId, name: this.name, items: this.items(), people: this.people(), ...(update ? { updateNeeded: update } : {}) };
+    return {
+      id: listId,
+      name: this.name,
+      items: this.items(),
+      people: this.people(),
+      ...(update ? { updateNeeded: update } : {}),
+      ...(this.refusedForRoom ? { noRoom: true } : {}),
+    };
   }
 
   /** Calls `fn` after every transaction that changed the list, local or remote. */
@@ -183,7 +210,7 @@ export class ListDoc {
   // --- writing ---------------------------------------------------------
 
   setName(name: string): void {
-    if (this.updateNeeded) return;
+    if (this.readOnly) return;
     this.doc.transact(() => diffInto(this.nameText, name));
   }
 
@@ -193,7 +220,7 @@ export class ListDoc {
    * a missing name, and would write the old one back.
    */
   setPerson(key: string, name: string): void {
-    if (this.updateNeeded) return;
+    if (this.readOnly) return;
     this.peopleMap.set(key, cleanName(name));
   }
 
@@ -290,7 +317,7 @@ export class ListDoc {
 
   /** Moves the item so it sits at `toIndex` among the visible items. */
   move(id: string, toIndex: number): boolean {
-    if (this.updateNeeded || !this.itemMap.has(id)) return false;
+    if (this.readOnly || !this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.deleteFromOrder(id);
       this.insertAt(id, toIndex);
@@ -299,7 +326,7 @@ export class ListDoc {
   }
 
   remove(id: string): boolean {
-    if (this.updateNeeded || !this.itemMap.has(id)) return false;
+    if (this.readOnly || !this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.deleteFromOrder(id);
       this.itemMap.delete(id);
@@ -316,7 +343,7 @@ export class ListDoc {
 
   /** Inserts an item under an existing id. No-op (false) if the id is already here. */
   importItem(id: string, fields: Record<string, unknown>, index?: number): boolean {
-    if (this.updateNeeded || this.itemMap.has(id)) return false;
+    if (this.readOnly || this.itemMap.has(id)) return false;
     this.doc.transact(() => {
       this.itemMap.set(id, toYMap(fields));
       this.insertAt(id, index);
@@ -340,7 +367,7 @@ export class ListDoc {
   }
 
   private create(fields: Record<string, unknown>, index: number | undefined): string {
-    if (this.updateNeeded) return '';
+    if (this.readOnly) return '';
     const id = this.newId();
     this.doc.transact(() => {
       this.itemMap.set(id, toYMap(fields));
@@ -368,7 +395,7 @@ export class ListDoc {
 
   private edit(id: string, fn: (m: Y.Map<unknown>) => void): boolean {
     const m = this.itemMap.get(id);
-    if (m === undefined || this.updateNeeded) return false;
+    if (m === undefined || this.readOnly) return false;
     this.doc.transact(() => fn(m));
     return true;
   }

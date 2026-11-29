@@ -13,6 +13,7 @@ import (
 	"runer-api/internal/auth"
 	"runer-api/internal/grouplog"
 	"runer-api/internal/invite"
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 	syncpkg "runer-api/internal/sync"
 
@@ -40,6 +41,13 @@ type Options struct {
 	// InviteReadsPerIPPerMinute caps unauthenticated invite package reads;
 	// zero means DefaultInviteReadsPerIPPerMinute.
 	InviteReadsPerIPPerMinute int
+	// Plan is what each account may hold; a zero field means
+	// limits.DefaultPlan's.
+	Plan limits.Plan
+	// SyncWritesPerAccountPerMinute is the sync write budget each account's
+	// connections share on one instance; zero means
+	// DefaultSyncWritesPerAccountPerMinute.
+	SyncWritesPerAccountPerMinute int
 	// DeviceNoticeGrace is how long after devices came in (migration 0008)
 	// a new device makes no notice; zero means none. Production passes
 	// config's NEW_DEVICE_NOTICE_GRACE_DAYS.
@@ -52,6 +60,10 @@ type Options struct {
 // DefaultInviteReadsPerIPPerMinute is the default invite package read
 // budget per IP.
 const DefaultInviteReadsPerIPPerMinute = 30
+
+// DefaultSyncWritesPerAccountPerMinute is the default sync write budget per
+// account.
+const DefaultSyncWritesPerAccountPerMinute = 300
 
 // New builds a fully wired Echo instance. Middleware order: RequestID,
 // the protocol level header, Logger, Recover, body limit, security headers,
@@ -68,6 +80,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	}
 	if opts.InviteReadsPerIPPerMinute == 0 {
 		opts.InviteReadsPerIPPerMinute = DefaultInviteReadsPerIPPerMinute
+	}
+	if opts.Plan.ListsPerAccount == 0 {
+		opts.Plan.ListsPerAccount = limits.DefaultPlan.ListsPerAccount
+	}
+	if opts.Plan.PeoplePerList == 0 {
+		opts.Plan.PeoplePerList = limits.DefaultPlan.PeoplePerList
+	}
+	if opts.SyncWritesPerAccountPerMinute == 0 {
+		opts.SyncWritesPerAccountPerMinute = DefaultSyncWritesPerAccountPerMinute
 	}
 	if opts.MinProtocolLevel == 0 {
 		opts.MinProtocolLevel = MinProtocolLevel
@@ -144,7 +165,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	// syncHandler is built first so it can be passed in as the Notifier
 	// that closes a removed member's live connections, and as the
 	// ConnCloser that ends sockets when their session ends.
-	syncHandler := syncpkg.NewHandler(pool, groups, accounts, sessions, updates, snapshots, origin)
+	syncHandler := syncpkg.NewHandler(pool, groups, accounts, sessions, updates, snapshots, origin, opts.SyncWritesPerAccountPerMinute)
 	if err := syncHandler.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -156,11 +177,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	accountHandler := account.NewHandler(accounts, sessions, challenges, opts.PublicURL, syncHandler)
 	accountHandler.RegisterRoutes(v1, requireSession)
 
-	grouplogService := grouplog.NewService(groups, accounts, syncHandler)
+	grouplogService := grouplog.NewService(groups, accounts, syncHandler, opts.Plan)
 	grouplogHandler := grouplog.NewHandler(grouplogService, groups)
 	grouplogHandler.RegisterRoutes(v1, requireSession)
 
-	inviteService := invite.NewService(invites, groups, grouplogService)
+	inviteService := invite.NewService(invites, groups, grouplogService, opts.Plan.PeoplePerList)
 	inviteHandler := invite.NewHandler(inviteService, opts.InviteReadsPerIPPerMinute)
 	inviteHandler.RegisterRoutes(v1, requireSession)
 

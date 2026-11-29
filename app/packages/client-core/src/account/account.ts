@@ -17,9 +17,33 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The limit a `list_limit` or `member_limit` names. */
+    readonly limit?: number,
+    /** From a `429`'s `Retry-After`. */
+    readonly retryAfterMs = 1000,
   ) {
     super(message);
     this.name = 'ApiError';
+  }
+}
+
+/** The longest `Retry-After` waited out, and how often: a longer wait fails the call instead. */
+const MAX_RETRY_WAIT_MS = 60_000;
+const RATE_LIMIT_RETRIES = 3;
+
+/**
+ * Runs `fn` and, when the server says to slow down (`429`), waits as long
+ * as it asks and runs it again, without telling the user. `fn` is the whole
+ * step, so a retried sign-in fetches a fresh challenge.
+ */
+export async function retryRateLimited<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 429 || attempt >= RATE_LIMIT_RETRIES || e.retryAfterMs > MAX_RETRY_WAIT_MS) throw e;
+      await new Promise((r) => setTimeout(r, e.retryAfterMs));
+    }
   }
 }
 
@@ -80,8 +104,11 @@ const UNSENT_SETTINGS_TABLE = 'account-settings-unsent';
 const SETTINGS_RETRIES = 3;
 const SETTINGS_RETRY_MS = 30_000;
 
-/** What `notices` holds: news from a log, or a list this account can no longer open, named as this device last saw it. */
-export type Notice = LogEvent | { kind: 'lost-access'; list: ListId; name: string };
+/** What `notices` holds: news from a log, a list this account can no longer open (named as this device last saw it), or one made here that waits for room. */
+export type Notice =
+  | LogEvent
+  | { kind: 'lost-access'; list: ListId; name: string }
+  | { kind: 'no-room'; list: ListId; name: string; limit: number };
 
 export class Account {
   /** Security warnings seen so far. */
@@ -102,6 +129,8 @@ export class Account {
   readonly newDevices = new Writable<Date[]>([]);
   /** The server's `first_seen` of the newest in `newDevices`, which `dismissNewDevices` sends back. */
   private newDevicesUntil: string | null = null;
+  /** The newest `first_seen` dismissed here: an answer that left before the dismissal reached the server doesn't bring it back. */
+  private dismissedUntil = 0;
   /** The account's settings as this device knows them; `{v}` alone until one is set. */
   readonly settings = new Writable<AccountSettings>({ v: SETTINGS_VERSION });
   /** Set once the server can't serve this app (`updateNeeded`): sync stops and the UI asks for the update. */
@@ -156,24 +185,27 @@ export class Account {
     let account: Account;
     let words: string[];
     try {
-      const { nonce, pow_bits } = await data<{ nonce: string; pow_bits: number }>(
-        transport.request('POST', '/v1/auth/challenge', { auth_pub: toBase64url(s.authPub) }),
-      );
-      const n = fromBase64url(nonce);
-      const login = await data<LoginResult>(
-        transport.request('POST', '/v1/auth/login', {
-          auth_pub: toBase64url(s.authPub),
-          nonce,
-          sig: toBase64url(await vault.signServerMessage(s.account, 'login', n)),
-          device_id: toBase64url(await vault.deviceId(s.account)),
-          identity_sign_pub: toBase64url(s.identity.signPub),
-          identity_agree_pub: toBase64url(s.identity.agreePub),
-          identity_bundle: toBase64url(s.bundle),
-          identity_sig: toBase64url(await vault.signServerMessage(s.account, 'identity', n)),
-          pow_nonce: toBase64url(await vault.solveSignUpPow(s.account, n, pow_bits)),
-          ...entryFields('inbox', s.inbox.entry),
-        }),
-      );
+      // A refused sign-up spent its challenge: a retry starts from a new one.
+      const login = await retryRateLimited(async () => {
+        const { nonce, pow_bits } = await data<{ nonce: string; pow_bits: number }>(
+          transport.request('POST', '/v1/auth/challenge', { auth_pub: toBase64url(s.authPub) }),
+        );
+        const n = fromBase64url(nonce);
+        return data<LoginResult>(
+          transport.request('POST', '/v1/auth/login', {
+            auth_pub: toBase64url(s.authPub),
+            nonce,
+            sig: toBase64url(await vault.signServerMessage(s.account, 'login', n)),
+            device_id: toBase64url(await vault.deviceId(s.account)),
+            identity_sign_pub: toBase64url(s.identity.signPub),
+            identity_agree_pub: toBase64url(s.identity.agreePub),
+            identity_bundle: toBase64url(s.bundle),
+            identity_sig: toBase64url(await vault.signServerMessage(s.account, 'identity', n)),
+            pow_nonce: toBase64url(await vault.solveSignUpPow(s.account, n, pow_bits)),
+            ...entryFields('inbox', s.inbox.entry),
+          }),
+        );
+      });
       ({ words } = await vault.confirmSignUp(s.account));
       await vault.applyLog(s.account, s.inbox.list, [s.inbox.entry]);
       account = new Account(platform, server, s.account, s.authPub, s.identity, s.inbox.list);
@@ -245,14 +277,16 @@ export class Account {
    * the account is gone, and the user signs in again with the words.
    */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const send = () => this.platform.transport.request(method, path, body);
     try {
-      const send = () => this.platform.transport.request(method, path, body);
-      let res = await send();
-      if (res.status === 401) {
-        await this.reauth();
-        res = await send();
-      }
-      return await data<T>(res);
+      return await retryRateLimited(async () => {
+        let res = await send();
+        if (res.status === 401) {
+          await this.reauth();
+          res = await send();
+        }
+        return data<T>(res);
+      });
     } catch (e) {
       const update = updateNeeded(e);
       if (update !== null && this.update.value === null) this.update.set(update);
@@ -395,12 +429,18 @@ export class Account {
     if (news.length > 0) this.notices.set([...this.notices.value, ...news]);
   }
 
+  /** Adds to `notices`: a list made on this device that the server refused for the account's list limit, now read-only here. */
+  noRoom(list: ListId, name: string, limit: number): void {
+    this.notices.set([...this.notices.value, { kind: 'no-room', list, name, limit }]);
+  }
+
   /** Adds to `notices`: a list someone else owns that the server no longer lists for us, deleted or we were removed. */
   lostAccess(list: ListId, name: string): void {
     this.notices.set([...this.notices.value, { kind: 'lost-access', list, name }]);
   }
 
-  private showNewDevices(devices: { first_seen: string }[]): void {
+  private showNewDevices(all: { first_seen: string }[]): void {
+    const devices = all.filter((d) => Date.parse(d.first_seen) > this.dismissedUntil);
     this.newDevicesUntil = devices.at(-1)?.first_seen ?? null;
     this.newDevices.set(devices.map((d) => new Date(d.first_seen)));
   }
@@ -409,6 +449,7 @@ export class Account {
   async dismissNewDevices(): Promise<void> {
     const until = this.newDevicesUntil;
     if (until === null) return;
+    this.dismissedUntil = Math.max(this.dismissedUntil, Date.parse(until));
     this.newDevices.set([]);
     this.newDevicesUntil = null;
     await this.request('POST', '/v1/account/devices/seen', { until });
@@ -484,23 +525,32 @@ export function loginRefused(e: unknown): boolean {
   return e instanceof ApiError && e.code === 'invalid_credentials';
 }
 
-async function loginWith(platform: Platform, account: AccountHandle, authPub: Uint8Array): Promise<LoginResult> {
+function loginWith(platform: Platform, account: AccountHandle, authPub: Uint8Array): Promise<LoginResult> {
   const auth_pub = toBase64url(authPub);
-  const { nonce } = await data<{ nonce: string }>(platform.transport.request('POST', '/v1/auth/challenge', { auth_pub }));
-  const sig = await platform.vault.signServerMessage(account, 'login', fromBase64url(nonce));
-  const device_id = toBase64url(await platform.vault.deviceId(account));
-  return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig), device_id }));
+  return retryRateLimited(async () => {
+    const { nonce } = await data<{ nonce: string }>(platform.transport.request('POST', '/v1/auth/challenge', { auth_pub }));
+    const sig = await platform.vault.signServerMessage(account, 'login', fromBase64url(nonce));
+    const device_id = toBase64url(await platform.vault.deviceId(account));
+    return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig), device_id }));
+  });
 }
 
 type Response = { status: number; headers?: Record<string, string>; body: unknown };
 
 /** The `data` of a 2xx answer; anything else throws an `ApiError`. */
 async function data<T>(res: Promise<Response> | Response): Promise<T> {
-  const { status, headers, body } = await res;
+  const r = await res;
   // A server from before levels sends no header and speaks level 1.
-  const level = Number(headers?.['runer-protocol'] ?? 1);
-  if (level < PROTOCOL_LEVEL) throw new ApiError(status, 'server_too_old', `the server speaks protocol level ${level}, this app ${PROTOCOL_LEVEL}`);
-  if (status >= 200 && status < 300) return (body as { data: T }).data;
-  const err = (body as { error?: { code?: string; message?: string } } | undefined)?.error;
-  throw new ApiError(status, err?.code ?? 'unknown', err?.message ?? `HTTP ${status}`);
+  const level = Number(r.headers?.['runer-protocol'] ?? 1);
+  if (level < PROTOCOL_LEVEL) throw new ApiError(r.status, 'server_too_old', `the server speaks protocol level ${level}, this app ${PROTOCOL_LEVEL}`);
+  if (r.status >= 200 && r.status < 300) return (r.body as { data: T }).data;
+  throw apiError(r);
+}
+
+/** A non-2xx answer as an `ApiError`, with a plan limit's `limit` and a `429`'s `Retry-After`. */
+export function apiError({ status, headers, body }: Response): ApiError {
+  const err = (body as { error?: { code?: string; message?: string; limit?: number } } | undefined)?.error;
+  const retryAfter = Number(headers?.['retry-after']);
+  const retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined;
+  return new ApiError(status, err?.code ?? 'unknown', err?.message ?? `HTTP ${status}`, err?.limit, retryAfterMs);
 }

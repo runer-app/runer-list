@@ -13,6 +13,7 @@ import (
 
 	"runer-api/internal/auth"
 	"runer-api/internal/config"
+	"runer-api/internal/limits"
 	"runer-api/internal/retention"
 	"runer-api/internal/server"
 	"runer-api/internal/store"
@@ -48,13 +49,20 @@ func run() error {
 	setIf(&lim.SignupsPerIPPerHour, cfg.SignupsPerIPPerHour)
 	setIf(&lim.SignupBurstPerIP, cfg.SignupBurstPerIP)
 	setIf(&lim.SignupPoWBits, cfg.SignupPoWBits)
+	plan := limits.DefaultPlan
+	setIf(&plan.ListsPerAccount, cfg.ListsPerAccount)
+	setIf(&plan.PeoplePerList, cfg.PeoplePerList)
+	syncWrites := server.DefaultSyncWritesPerAccountPerMinute
+	setIf(&syncWrites, cfg.SyncWritesPerAccountPerMinute)
 	slog.Info("limits", "challenges_per_ip_per_minute", lim.ChallengesPerIPPerMinute,
 		"signups_per_ip_per_hour", lim.SignupsPerIPPerHour, "signup_burst_per_ip", lim.SignupBurstPerIP,
-		"signup_pow_bits", lim.SignupPoWBits)
+		"signup_pow_bits", lim.SignupPoWBits, "lists_per_account", plan.ListsPerAccount,
+		"people_per_list", plan.PeoplePerList, "sync_writes_per_account_per_minute", syncWrites)
 
 	e, err := server.New(ctx, pool, server.Options{
 		Origin: cfg.Origin, PublicURL: cfg.PublicURL, TrustedProxies: cfg.TrustedProxies,
 		Limits: lim, InviteReadsPerIPPerMinute: cfg.InviteReadsPerIPPerMinute,
+		Plan: plan, SyncWritesPerAccountPerMinute: syncWrites,
 		DeviceNoticeGrace: time.Duration(cfg.NewDeviceNoticeGraceDays) * 24 * time.Hour,
 	})
 	if err != nil {

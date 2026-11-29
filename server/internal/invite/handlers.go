@@ -67,8 +67,8 @@ func (h *Handler) createInvite(c *echo.Context) error {
 }
 
 func (h *Handler) getPackage(c *echo.Context) error {
-	if !h.readIPs.Allow(c.RealIP()) {
-		return auth.ErrRateLimited
+	if err := h.readIPs.Check(c.RealIP()); err != nil {
+		return err
 	}
 	pkg, err := h.service.GetPackage(c.Request().Context(), c.Param("invite_id"))
 	if err != nil {

@@ -23,3 +23,20 @@ func TestKeyed_SweepKeepsExhaustedDropsIdle(t *testing.T) {
 
 	require.False(t, slow.Allow("blocked"), "an exhausted bucket survives the sweep and still limits")
 }
+
+func TestKeyed_CheckSaysWhenToRetryAndSpendsNothingWhenRefused(t *testing.T) {
+	k := PerMinute(2) // a token every 30 s
+	require.NoError(t, k.Check("a"))
+	require.NoError(t, k.Check("a"))
+
+	err := k.Check("a")
+	var limited *Limited
+	require.ErrorAs(t, err, &limited)
+	require.InDelta(t, 30*time.Second, limited.RetryAfter, float64(time.Second))
+
+	// A refusal reserves nothing: the wait stays about the same.
+	require.ErrorAs(t, k.Check("a"), &limited)
+	require.InDelta(t, 30*time.Second, limited.RetryAfter, float64(time.Second))
+
+	require.NoError(t, k.Check("b"), "keys have their own budgets")
+}

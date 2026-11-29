@@ -17,7 +17,4 @@ var (
 	// ErrUnauthenticated is returned when a session cookie is missing,
 	// unknown or expired. The client signs in again with its key.
 	ErrUnauthenticated = errors.New("unauthenticated")
-
-	// ErrRateLimited is returned when a per-IP budget is exhausted.
-	ErrRateLimited = errors.New("rate limited")
 )

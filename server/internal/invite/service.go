@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"runer-api/internal/grouplog"
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 )
 
@@ -24,9 +25,10 @@ type LogAppender interface {
 }
 
 type Service struct {
-	invites *store.Invites
-	groups  *store.Groups
-	log     LogAppender
+	invites       *store.Invites
+	groups        *store.Groups
+	log           LogAppender
+	peoplePerList int
 }
 
 // The join limit per invite (Self-hosting: Limits): a burst of 10, then 10
@@ -36,8 +38,8 @@ const (
 	joinPerSecond = 10.0 / 86400
 )
 
-func NewService(invites *store.Invites, groups *store.Groups, log LogAppender) *Service {
-	return &Service{invites: invites, groups: groups, log: log}
+func NewService(invites *store.Invites, groups *store.Groups, log LogAppender, peoplePerList int) *Service {
+	return &Service{invites: invites, groups: groups, log: log, peoplePerList: peoplePerList}
 }
 
 // takeJoinToken spends one of the invite's join attempts. Checked once the
@@ -48,7 +50,9 @@ func (s *Service) takeJoinToken(ctx context.Context, inviteID string) error {
 		return err
 	}
 	if !ok {
-		return ErrTooManyJoinRequests
+		// The bucket is in the database, which doesn't say when it refills:
+		// the time one token takes is when the next attempt surely fits.
+		return &limits.Limited{RetryAfter: time.Duration(float64(time.Second) / joinPerSecond)}
 	}
 	return nil
 }
@@ -74,7 +78,7 @@ func (s *Service) CreateInvite(ctx context.Context, groupID, callerAccountID, id
 	if expiresAt.After(time.Now().Add(maxExpiry)) {
 		return store.Invite{}, ErrExpiryTooFar
 	}
-	inv, err := s.invites.Create(ctx, id, groupID, callerAccountID, pkg, expiresAt, invitePub)
+	inv, err := s.invites.Create(ctx, id, groupID, callerAccountID, pkg, expiresAt, invitePub, s.peoplePerList)
 	if errors.Is(err, store.ErrForbidden) {
 		return store.Invite{}, ErrForbidden // list deleted since requireOwner
 	}

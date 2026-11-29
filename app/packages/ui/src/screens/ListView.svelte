@@ -141,11 +141,13 @@
 
 {#if content.updateNeeded}
   <p class="update-needed" role="status">{t(`list.updateNeeded.${content.updateNeeded}`)}</p>
+{:else if content.noRoom}
+  <p class="update-needed" role="status">{t('list.noRoom')}</p>
 {/if}
 
 {#key id}
-  <!-- Read-only while this app is too old for the list: the document refuses writes anyway. -->
-  <div inert={content.updateNeeded !== undefined}>
+  <!-- Read-only while this app is too old for the list or the list waits for room: the document refuses writes anyway. -->
+  <div inert={content.updateNeeded !== undefined || content.noRoom === true}>
     <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} />
   </div>
 {/key}

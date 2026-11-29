@@ -452,6 +452,7 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 - The Inbox: created with the account; not deletable; no `add` or `invite` on it.
 - Invites: owner-only, single-use, ≤ 7-day expiry, revocable, rate-limited joins; a link invite's package stops being served once its log invite closes.
 - Rate limits, size limits and proof-of-work ([Self-hosting](../self-hosting.md#limits-at-a-glance)).
+- Lists per account and people per list, counted from what the server stores (memberships, open invites): refusals only, never a removal.
 
 The schema is `internal/store/migrations/` (`0001_schema.sql` plus later changes). Everything stored as `BYTEA` except the signed log is opaque ciphertext.
 

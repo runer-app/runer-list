@@ -142,6 +142,11 @@ export class MemoryServer {
   readonly received: Frame[] = [];
   /** Set to make every request and socket fail, as if offline. */
   offline = false;
+  /**
+   * The plan limits, as the real server counts them: owned lists besides the Inbox (`list_limit`), and the members
+   * besides the owner plus the open invites (`member_limit`). Unlimited unless a test sets them.
+   */
+  plan = { listsPerAccount: Infinity, peoplePerList: Infinity };
 
   /** A device's transport to this server, with its own session. */
   transport(): Transport {
@@ -180,7 +185,7 @@ export class MemoryServer {
 
   private request(session: Session, method: string, path: string, body: Record<string, string> = {}): HttpResponse {
     const ok = (data: unknown, status = 200): HttpResponse => ({ status, headers: {}, body: { data } });
-    const fail = (status: number, code: string): HttpResponse => ({ status, headers: {}, body: { error: { code, message: code } } });
+    const fail = (status: number, code: string, limit?: number): HttpResponse => ({ status, headers: {}, body: { error: { code, message: code, limit } } });
     const [p, query] = path.split('?') as [string, string | undefined];
     const route = `${method} ${p}`;
     const from = Number(new URLSearchParams(query).get('from') ?? 0);
@@ -276,6 +281,8 @@ export class MemoryServer {
     }
     if (route === 'POST /v1/groups') {
       if (this.groups.has(sha256(unb64(body.entry!)).toString('hex'))) return fail(409, 'conflict');
+      const owned = [...this.groups].filter(([id, g]) => !g.deleted && id !== me.inbox && parseEntry(g.log[0]!.entry).author === me.signPub);
+      if (owned.length >= this.plan.listsPerAccount) return fail(403, 'list_limit', this.plan.listsPerAccount);
       const id = this.create(body.entry!, body.sig!);
       return ok({ id }, 201);
     }
@@ -315,6 +322,12 @@ export class MemoryServer {
   private append(id: string, g: Group, body: Record<string, string>): HttpResponse {
     const e = parseEntry(body.entry!);
     if (e.seq !== g.log.length) return { status: 409, headers: {}, body: { error: { code: 'conflict', message: 'conflict' } } };
+    const others = g.members.size - 1;
+    const held = [...this.invites.values()].filter((inv) => inv.group === id && !inv.used).length;
+    const limit = this.plan.peoplePerList;
+    if (((e.type === 'add' || e.type === 'invite') && others + held + 1 > limit) || (e.type === 'join' && others + 1 > limit)) {
+      return { status: 403, headers: {}, body: { error: { code: 'member_limit', message: 'member_limit', limit } } };
+    }
     g.log.push({ seq: e.seq, entry: body.entry!, sig: body.sig!, hash: b64(sha256(unb64(body.entry!))) });
     for (const inv of this.invites.values()) {
       if (inv.group === id && (e.epoch !== g.epoch || (e.type === 'uninvite' && e.invite === inv.invitePub))) inv.used = true;

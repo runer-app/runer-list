@@ -3,6 +3,7 @@
  * other languages can follow). `{name}` placeholders are filled by `t`.
  */
 
+import { ApiError } from '@runer/client-core';
 import { PRODUCT_NAME } from './product.js';
 
 const en = {
@@ -138,6 +139,9 @@ const en = {
   'lists.add': 'Add a list',
   'lists.joinHint': 'Or paste an invite link to join a list.',
   'lists.createFailed': 'Couldn’t create the list. Try again.',
+  'lists.limitOne': 'You can have one list of your own.',
+  'lists.limit': 'You can have up to {n} lists of your own.',
+  'list.noRoom': 'Read-only on this device: delete one of your lists to make room for it.',
   'lists.empty': 'No lists yet. Name one above.',
   'lists.shared': 'Shared',
   'lists.onlyMe': 'Only me',
@@ -250,6 +254,8 @@ const en = {
   'share.revokeWarning': 'The link stops working, and the list gets a new key.',
   'share.revokeConfirm': 'Turn off',
   'share.failed': 'That didn’t work. Check your connection and try again.',
+  'share.limitOne': 'Each list can be shared with one person.',
+  'share.limit': 'Each list can be shared with up to {n} people.',
 
   'join.invited': '{owner} invited you to a list',
   'join.invitedNameless': 'You’ve been invited to a list',
@@ -263,12 +269,15 @@ const en = {
   'join.error.other-server': 'This invite is for a list on another server. Sign in to an account on that server to join it.',
   'join.error.not-usable': 'This invite can’t be used any more: it was used, revoked or expired. If you didn’t use it, ask the owner for a new link.',
   'join.error.bad-package': 'The invite doesn’t check out. Ask the owner for a new link.',
+  'join.error.full': 'This list already has as many people as it can have.',
 
   'notice.joined': '{name} joined {list}',
   'notice.added': '{name} was added to {list}',
   'notice.removed': '{name} was removed from {list}',
   'notice.left': '{name} left {list}',
   'notice.lost-access': 'You no longer have access to {list}',
+  'notice.no-room': '{list} stays read-only on this device until you have room: you can have up to {n} lists of your own.',
+  'notice.no-room-one': '{list} stays read-only on this device until you have room: you can have one list of your own.',
   'notice.dismiss': 'Dismiss',
   'notice.new-device': 'A new device signed in on {date}.',
   'notice.new-device-help': 'Not you? Change your account key.',
@@ -392,4 +401,12 @@ export type MessageKey = keyof typeof en;
 export function t(key: MessageKey, vars: Record<string, string | number> = {}): string {
   // The key itself if it's missing (only possible mid hot-reload): one wrong label, not a blank app.
   return (en[key] ?? key).replace(/\{(\w+)\}/g, (m, name: string) => (name === 'product' ? PRODUCT_NAME : String(vars[name] ?? m)));
+}
+
+/** The sentence for a plan limit the server refused something for (`list_limit`, `member_limit`), stating the limit only; `null` for any other failure. */
+export function limitMessage(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.limit === undefined) return null;
+  if (e.code === 'list_limit') return e.limit === 1 ? t('lists.limitOne') : t('lists.limit', { n: e.limit });
+  if (e.code === 'member_limit') return e.limit === 1 ? t('share.limitOne') : t('share.limit', { n: e.limit });
+  return null;
 }

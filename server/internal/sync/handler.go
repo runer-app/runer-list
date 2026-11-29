@@ -12,6 +12,7 @@ import (
 
 	"runer-api/internal/auth"
 	"runer-api/internal/grouplog"
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 
 	"github.com/coder/websocket"
@@ -44,15 +45,26 @@ type Handler struct {
 	origin    string
 	hub       *Hub
 	relay     *relay
+	// accountWrites is the update and snapshot budget an account's
+	// connections share, on top of each one's own (Sync §6). Per instance,
+	// like the connections per account.
+	accountWrites *limits.Keyed
 }
 
 // NewHandler builds the relay handler. It serves no socket until Start.
-func NewHandler(pool *pgxpool.Pool, groups *store.Groups, accounts *store.Accounts, sessions *store.Sessions, updates *store.Updates, snapshots *store.Snapshots, origin string) *Handler {
+func NewHandler(pool *pgxpool.Pool, groups *store.Groups, accounts *store.Accounts, sessions *store.Sessions, updates *store.Updates, snapshots *store.Snapshots, origin string, writesPerAccountPerMinute int) *Handler {
 	hub := newHub(maxConnsPerAccount)
 	return &Handler{
 		groups: groups, accounts: accounts, sessions: sessions, updates: updates, snapshots: snapshots,
 		origin: origin, hub: hub, relay: newRelay(pool, updates, hub),
+		accountWrites: limits.PerMinute(writesPerAccountPerMinute),
 	}
+}
+
+// allowWrite spends one write from the connection's budget and its
+// account's.
+func (h *Handler) allowWrite(conn *Conn) bool {
+	return conn.limiter.Allow() && h.accountWrites.Allow(conn.accountID)
 }
 
 // Start listens for the notifications that carry live frames between
@@ -442,7 +454,7 @@ func (h *Handler) handleUpdate(ctx context.Context, conn *Conn, raw []byte, f cl
 		h.sendError(ctx, conn, f.Cid, "too-large", "update exceeds size limit")
 		return
 	}
-	if !conn.limiter.Allow() {
+	if !h.allowWrite(conn) {
 		h.sendError(ctx, conn, f.Cid, "rate-limited", "")
 		return
 	}
@@ -510,7 +522,7 @@ func (h *Handler) handleSnapshot(ctx context.Context, conn *Conn, raw []byte, f 
 	}
 	// Shares the per-connection budget with updates: a snapshot is a
 	// bigger write, never a free one.
-	if !conn.limiter.Allow() {
+	if !h.allowWrite(conn) {
 		h.sendError(ctx, conn, f.Cid, "rate-limited", "")
 		return
 	}

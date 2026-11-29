@@ -5,7 +5,7 @@
  * against the verified log and keeps the list key it carries.
  */
 
-import type { Account } from '../account/account.js';
+import { ApiError, apiError, retryRateLimited, type Account } from '../account/account.js';
 import { fromBase64url, toBase64url } from '../base64url.js';
 import { cleanName } from '../list/doc.js';
 import type { Platform } from '../platform/index.js';
@@ -19,8 +19,9 @@ import { parseInviteLink } from './link.js';
  * - `not-usable`: the invite was used, revoked, voided by a new epoch, or expired. If you didn't
  *   use it yourself, someone else may have: ask the owner, who sees who joined.
  * - `bad-package`: the server's package doesn't match the link or the list's log.
+ * - `full`: the list has as many people as its owner's plan allows (`member_limit`).
  */
-export type InviteErrorCode = 'bad-link' | 'other-server' | 'not-usable' | 'bad-package';
+export type InviteErrorCode = 'bad-link' | 'other-server' | 'not-usable' | 'bad-package' | 'full';
 
 export class InviteError extends Error {
   constructor(readonly code: InviteErrorCode) {
@@ -52,7 +53,14 @@ export async function openInvite(platform: Platform, link: string): Promise<Open
   const parsed = parseInviteLink(link);
   if (parsed === null) throw new InviteError('bad-link');
   const { invite, id } = await platform.vault.openInviteLink(parsed.secret);
-  const res = await platform.transport.request('GET', `/v1/invites/${toBase64url(id)}`);
+  const res = await retryRateLimited(async () => {
+    const r = await platform.transport.request('GET', `/v1/invites/${toBase64url(id)}`);
+    if (r.status === 429) throw apiError(r);
+    return r;
+  }).catch((e: unknown) => {
+    if (e instanceof ApiError) throw new InviteError('bad-package');
+    throw e;
+  });
   if (res.status !== 200) throw new InviteError(res.status >= 500 || res.status === 429 ? 'bad-package' : 'not-usable');
   const sealed = fromBase64url((res.body as { data: { package: string } }).data.package);
   const preview = await platform.vault.readInvitePackage(invite, sealed).catch(() => {
@@ -87,6 +95,7 @@ export async function joinInvite(account: Account, opened: OpenedInvite): Promis
 
 function toInviteError(e: unknown): unknown {
   if (e instanceof VaultError) return new InviteError(e.code === 'InvalidState' && /invite/.test(e.message) ? 'not-usable' : 'bad-package');
+  if (e instanceof ApiError && e.code === 'member_limit') return new InviteError('full');
   const status = (e as { status?: number }).status;
   if (status === 403 || status === 404 || status === 410) return new InviteError('not-usable');
   return e;

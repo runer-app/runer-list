@@ -3,11 +3,15 @@ package server
 import (
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
+	"time"
 
 	"runer-api/internal/auth"
 	"runer-api/internal/grouplog"
 	"runer-api/internal/invite"
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 
 	"github.com/labstack/echo/v5"
@@ -25,10 +29,21 @@ func httpErrorHandler(c *echo.Context, err error) {
 		slog.Error("request failed", "error", err, "path", c.Path(), "method", c.Request().Method)
 	}
 
-	resp := map[string]any{"error": map[string]any{"code": code}}
+	body := map[string]any{"code": code}
 	if msg != "" {
-		resp["error"].(map[string]any)["message"] = msg
+		body["message"] = msg
 	}
+	if r, ok := errors.AsType[*limits.Reached](err); ok {
+		body["limit"] = r.Limit
+	}
+	if status == http.StatusTooManyRequests {
+		retry := time.Second
+		if l, ok := errors.AsType[*limits.Limited](err); ok {
+			retry = max(l.RetryAfter, retry)
+		}
+		c.Response().Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+	}
+	resp := map[string]any{"error": body}
 	if err := c.JSON(status, resp); err != nil {
 		slog.Error("write error response", "error", err)
 	}
@@ -44,6 +59,9 @@ func classify(err error) (status int, code, msg string) {
 		return s, statusCode(s), ""
 	}
 
+	if _, ok := errors.AsType[*limits.Limited](err); ok {
+		return http.StatusTooManyRequests, "rate_limited", ""
+	}
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		return http.StatusUnauthorized, "invalid_credentials", ""
@@ -51,8 +69,10 @@ func classify(err error) (status int, code, msg string) {
 		return http.StatusUnauthorized, "unauthenticated", ""
 	case errors.Is(err, auth.ErrOriginMismatch):
 		return http.StatusForbidden, "origin_mismatch", ""
-	case errors.Is(err, auth.ErrRateLimited):
-		return http.StatusTooManyRequests, "rate_limited", ""
+	case errors.Is(err, limits.ErrListLimit):
+		return http.StatusForbidden, "list_limit", ""
+	case errors.Is(err, limits.ErrMemberLimit):
+		return http.StatusForbidden, "member_limit", ""
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound, "not_found", ""
 	case errors.Is(err, store.ErrForbidden):
@@ -73,8 +93,6 @@ func classify(err error) (status int, code, msg string) {
 		return http.StatusForbidden, "forbidden", ""
 	case errors.Is(err, invite.ErrNotUsable):
 		return http.StatusGone, "invite_not_usable", ""
-	case errors.Is(err, invite.ErrTooManyJoinRequests):
-		return http.StatusTooManyRequests, "rate_limited", ""
 	case errors.Is(err, invite.ErrNoLogInvite):
 		return http.StatusConflict, "conflict", ""
 	case errors.Is(err, invite.ErrExpiryTooFar):

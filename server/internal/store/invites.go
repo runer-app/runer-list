@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"runer-api/internal/limits"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -66,20 +68,32 @@ func scanInvite(row pgx.Row) (Invite, error) {
 // re-checked under its row lock: a deletion that commits first denies
 // it, and a deletion that commits after it deletes it. A link invite (invitePub set) also needs its log
 // `invite` entry to be open and to expire no earlier than expiresAt:
-// ErrInviteNotUsable otherwise.
-func (iv *Invites) Create(ctx context.Context, id, groupID, ownerID string, pkg []byte, expiresAt time.Time, invitePub []byte) (Invite, error) {
+// ErrInviteNotUsable otherwise. The list's members besides the owner and
+// its usable packages stay within maxPeople, so packages can't pile up;
+// the list row's lock serializes concurrent creates.
+func (iv *Invites) Create(ctx context.Context, id, groupID, ownerID string, pkg []byte, expiresAt time.Time, invitePub []byte, maxPeople int) (Invite, error) {
 	tx, err := iv.pool.Begin(ctx)
 	if err != nil {
 		return Invite{}, fmt.Errorf("begin create invite: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	_, role, err := lockedAccess(ctx, tx, groupID, ownerID, "FOR SHARE")
+	_, role, err := lockedAccess(ctx, tx, groupID, ownerID, "FOR NO KEY UPDATE")
 	if err != nil {
 		return Invite{}, err
 	}
 	if role != "owner" {
 		return Invite{}, ErrForbidden
+	}
+	var people int
+	if err := tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM memberships WHERE group_id = $1 AND role <> 'owner') +
+		(SELECT count(*) FROM invites WHERE group_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now())`,
+		groupID).Scan(&people); err != nil {
+		return Invite{}, fmt.Errorf("count people: %w", err)
+	}
+	if people >= maxPeople {
+		return Invite{}, &limits.Reached{Err: limits.ErrMemberLimit, Limit: maxPeople}
 	}
 	if invitePub != nil {
 		var open bool

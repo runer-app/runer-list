@@ -19,6 +19,7 @@ import (
 
 	"runer-api/internal/auth"
 	"runer-api/internal/config"
+	"runer-api/internal/limits"
 	"runer-api/internal/server"
 	"runer-api/internal/store"
 	"runer-api/internal/store/storetest"
@@ -135,15 +136,26 @@ func newServer(t *testing.T, pool *pgxpool.Pool, opts server.Options) http.Handl
 // startServerAt is startServer with the PublicURL given ("" for its own
 // address): the load balancer's, for an instance behind one.
 func startServerAt(pool *pgxpool.Pool, challengeTTL time.Duration, publicURL string) *testServer {
-	ts := httptest.NewUnstartedServer(nil)
-	if publicURL == "" {
-		publicURL = "http://" + ts.Listener.Addr().String()
-	}
-	ctx, stop := context.WithCancel(context.Background())
-	e, err := server.New(ctx, pool, server.Options{
-		Origin: testOrigin, PublicURL: publicURL,
-		TrustedProxies: testProxies, ChallengeTTL: challengeTTL, Limits: testLimits,
+	return startServerWith(pool, server.Options{
+		PublicURL: publicURL, ChallengeTTL: challengeTTL, Limits: testLimits,
+		Plan: testPlan, SyncWritesPerAccountPerMinute: 1_000_000,
 	})
+}
+
+// testPlan lifts the plan limits for the tests that aren't about them, so
+// they can build lists of three; limits_test.go sets its own.
+var testPlan = limits.Plan{ListsPerAccount: 1000, PeoplePerList: 100}
+
+// startServerWith starts a server with opts; Origin and TrustedProxies are
+// the tests', and an empty PublicURL is the server's own address.
+func startServerWith(pool *pgxpool.Pool, opts server.Options) *testServer {
+	ts := httptest.NewUnstartedServer(nil)
+	if opts.PublicURL == "" {
+		opts.PublicURL = "http://" + ts.Listener.Addr().String()
+	}
+	opts.Origin, opts.TrustedProxies = testOrigin, testProxies
+	ctx, stop := context.WithCancel(context.Background())
+	e, err := server.New(ctx, pool, opts)
 	if err != nil {
 		panic(err) // only fails when the database is unreachable
 	}

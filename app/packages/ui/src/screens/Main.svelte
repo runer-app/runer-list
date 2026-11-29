@@ -5,7 +5,7 @@
   import { fromStore } from 'svelte/store';
   import { clock, deviceHour12 } from '../clock.svelte.js';
   import { day } from '../day.svelte.js';
-  import { t } from '../messages.js';
+  import { limitMessage, t } from '../messages.js';
   import type { View } from '../view.js';
   import Icon from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
@@ -117,8 +117,8 @@
       openList(await core.createList(name));
       newName = '';
       naming = false;
-    } catch {
-      createError = t('lists.createFailed');
+    } catch (e) {
+      createError = limitMessage(e) ?? t('lists.createFailed');
     }
   }
 

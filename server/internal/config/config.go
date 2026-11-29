@@ -37,6 +37,11 @@ type Config struct {
 	SignupPoWBits             int
 	InviteReadsPerIPPerMinute int
 
+	// What each account may hold, and its sync write budget
+	// (Self-hosting: Configuration). Zero means the server's default.
+	ListsPerAccount               int
+	PeoplePerList                 int
+	SyncWritesPerAccountPerMinute int
 	// NewDeviceNoticeGraceDays: devices first seen within this many days
 	// of the server update that brought device ids make no new-device
 	// notice, since every existing device gets its first id then.
@@ -90,6 +95,9 @@ func Load() (Config, error) {
 		{"SIGNUP_BURST_PER_IP", &cfg.SignupBurstPerIP, 1, 1_000_000},
 		{"SIGNUP_POW_BITS", &cfg.SignupPoWBits, MinSignupPoWBits, MaxSignupPoWBits},
 		{"INVITE_READS_PER_IP_PER_MINUTE", &cfg.InviteReadsPerIPPerMinute, 1, 1_000_000},
+		{"LISTS_PER_ACCOUNT", &cfg.ListsPerAccount, 1, 1_000_000},
+		{"PEOPLE_PER_LIST", &cfg.PeoplePerList, 1, 1_000_000},
+		{"SYNC_WRITES_PER_ACCOUNT_PER_MINUTE", &cfg.SyncWritesPerAccountPerMinute, 1, 1_000_000},
 	} {
 		if *v.dst, err = intEnv(v.name, v.min, v.max); err != nil {
 			return Config{}, err

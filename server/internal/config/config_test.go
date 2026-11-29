@@ -24,16 +24,25 @@ func TestLimitsParseAndBound(t *testing.T) {
 	setRequired(t)
 	t.Setenv("SIGNUPS_PER_IP_PER_HOUR", "500")
 	t.Setenv("SIGNUP_POW_BITS", "22")
+	t.Setenv("LISTS_PER_ACCOUNT", "250")
+	t.Setenv("PEOPLE_PER_LIST", "10")
+	t.Setenv("SYNC_WRITES_PER_ACCOUNT_PER_MINUTE", "600")
 	cfg, err := Load()
 	require.NoError(t, err)
 	require.Equal(t, 500, cfg.SignupsPerIPPerHour)
 	require.Equal(t, 22, cfg.SignupPoWBits)
+	require.Equal(t, 250, cfg.ListsPerAccount)
+	require.Equal(t, 10, cfg.PeoplePerList)
+	require.Equal(t, 600, cfg.SyncWritesPerAccountPerMinute)
 
 	for _, bad := range []struct{ name, value string }{
 		{"SIGNUP_POW_BITS", "4"},  // trivial work
 		{"SIGNUP_POW_BITS", "40"}, // minutes on a phone
 		{"SIGNUPS_PER_IP_PER_HOUR", "0"},
 		{"CHALLENGES_PER_IP_PER_MINUTE", "lots"},
+		{"PEOPLE_PER_LIST", "0"},
+		{"LISTS_PER_ACCOUNT", "-1"},
+		{"SYNC_WRITES_PER_ACCOUNT_PER_MINUTE", "0"},
 	} {
 		t.Run(bad.name+"="+bad.value, func(t *testing.T) {
 			setRequired(t)

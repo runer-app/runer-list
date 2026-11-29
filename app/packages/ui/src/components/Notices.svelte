@@ -6,7 +6,7 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
-  /** Membership news in our lists ("Anna joined Weekend") and lists we lost access to, until dismissed. Rotations are not news to the user. */
+  /** Membership news in our lists ("Anna joined Weekend"), lists we lost access to and lists waiting for room, until dismissed. Rotations are not news to the user. */
   let { core }: { core: ClientCore } = $props();
 
   const stores = $derived({ notices: fromStore(core.notices), lists: fromStore(core.lists) });
@@ -40,6 +40,8 @@
       {#each shown as e, i (i)}
         {#if e.kind === 'lost-access'}
           <li><span class="gone"><Icon name="lists" /></span>{t('notice.lost-access', { list: e.name || t('list.untitled') })}</li>
+        {:else if e.kind === 'no-room'}
+          <li><span class="gone"><Icon name="lock" /></span>{t(e.limit === 1 ? 'notice.no-room-one' : 'notice.no-room', { list: e.name || t('list.untitled'), n: e.limit })}</li>
         {:else}
           {@const p = who(e)}
           <li><Avatar id={p.id} initial={p.initial} size={22} />{t(`notice.${e.kind}`, { name: p.name, list: listName(e.list) })}</li>

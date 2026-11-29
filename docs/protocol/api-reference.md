@@ -5,7 +5,8 @@ Everything is under `/v1` except `/healthz` and `/join`. The protocol behind the
 ## Conventions
 
 - **Success:** `{"data": …}`
-- **Error:** `{"error": {"code": "…", "message": "…"}}`. `message` is optional, and internal error details are never included.
+- **Error:** `{"error": {"code": "…", "message": "…"}}`. `message` is optional, and internal error details are never included. `list_limit` and `member_limit` add `limit`, the limit met.
+- **Rate limits:** every `429` has `Retry-After` in seconds. Wait that long and try again.
 - **Binary values:** base64url without padding.
 - **Auth:** the `session` cookie from `/auth/login`. 🔒 in the tables below means a session is required.
 - **Origin:** every `POST`/`PUT`/`PATCH`/`DELETE` and the WebSocket upgrade must send `Origin: <ORIGIN>`.
@@ -67,9 +68,9 @@ A list is called a group in the API: it's a membership log plus one encrypted do
 | | Path | | Body → data |
 |---|---|---|---|
 | `GET` | `/v1/groups` | 🔒 | → `[{id, head_seq, head_hash, epoch}]`, the lists you're a member of |
-| `POST` | `/v1/groups` | 🔒 | `{entry, sig}` (a `create`) → list (`201`) |
+| `POST` | `/v1/groups` | 🔒 | `{entry, sig}` (a `create`) → list (`201`). `403 list_limit` once the account owns as many lists as the server allows, its Inbox aside |
 | `GET` | `/v1/groups/{id}/log?from=N` | 🔒 | → `[{seq, entry, sig, hash}]` |
-| `POST` | `/v1/groups/{id}/log` | 🔒 | `{entry, sig}` → list. `409` if the head moved; `403` for an `add` or `invite` on an account's Inbox |
+| `POST` | `/v1/groups/{id}/log` | 🔒 | `{entry, sig}` → list. `409` if the head moved; `403` for an `add` or `invite` on an account's Inbox; `403 member_limit` for an `add`, `invite` or `join` past the people per list (below) |
 | `GET` | `/v1/groups/{id}/members` | 🔒 | → `[{account_id, identity_sign_pub, role}]`, role `owner` or `member`. A convenience: clients trust the log |
 | `DELETE` | `/v1/groups/{id}` | 🔒 owner | → `{deleted}`. Deletes the list at once for every member, with its log, content, invites and join requests. `403` on an account's Inbox |
 
@@ -84,6 +85,8 @@ A list is called a group in the API: it's a membership log plus one encrypted do
 | `DELETE` | `/v1/invites/{invite_id}` | 🔒 owner | → `{revoked}`. For a link invite this only stops serving the package; append `uninvite` to close it |
 | `GET` | `/v1/invites/{invite_id}/log?from=N` | 🔒 | → `[{seq, entry, sig, hash}]`, the list's log, for an open link invite. The invitee isn't a member yet |
 | `POST` | `/v1/invites/{invite_id}/accept` | 🔒 | `{entry, sig}` (the joiner's own `join`) → list. `409` if the head moved, `410` if the invite closed |
+
+**People per list.** A list holds as many people besides its owner as the server allows (`PEOPLE_PER_LIST`, [Self-hosting](../self-hosting.md#configuration)). Its open link invites and its usable invite packages count too, so the owner meets the limit making an invite (`invite` entry, `add`, `POST …/invites`: `403 member_limit`) and the invitee never at the join. A `join` is refused only in a list that is already full, one that was over the limit before it was lowered. Nothing else is refused for it: a list over the limit keeps syncing, and its members can leave or be removed.
 
 Two kinds of invite ([E2EE §6](./e2ee-protocol.md)). A **link invite** is consumed by the invitee's own `join` entry, sent to `/accept`; its package stops being served once the log closes the invite (join, `uninvite`, or a new epoch). An **approve-first invite** goes through join requests and is consumed when the owner's `add` entry citing it (`invite_proof`) is appended.
 
@@ -102,11 +105,13 @@ Two kinds of invite ([E2EE §6](./e2ee-protocol.md)). A **link invite** is consu
 | 401 | `unauthenticated` | No session, or it ended: sign in again with the key |
 | 403 | `origin_mismatch` | Missing or wrong `Origin` |
 | 403 | `forbidden` | Not a member or not the owner; deleting or sharing an Inbox. Also returned for ids that don't exist. |
+| 403 | `list_limit` | A new list past the lists per account; `limit` says how many |
+| 403 | `member_limit` | An `add`, `invite`, `join` or invite package past the people per list; `limit` says how many |
 | 404 | `not_found` | Unknown invite and similar |
 | 409 | `account_has_lists` | `DELETE /v1/account` while the account is a member of a list it doesn't own: leave those lists first |
 | 409 | `conflict` | Log head moved (refetch and retry), stale `bundle_gen` or `settings_gen`, already exists |
 | 410 | `invite_not_usable` | Invite expired, revoked, consumed, or voided by a new epoch |
 | 413 | `too_large` | Size limit |
 | 426 | `client_too_old` | The request's `Runer-Protocol` level (missing = 0) is below the server's minimum: update the app ([Protocol level](#protocol-level)) |
-| 429 | `rate_limited` | Slow down |
+| 429 | `rate_limited` | Slow down: try again after `Retry-After` seconds |
 | 500 | `internal` | Server bug; the details are only in the server log |

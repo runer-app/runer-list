@@ -287,7 +287,9 @@ sequenceDiagram
 - **Edits in one tick become one update** (`Y.mergeUpdates`, sealed once per microtask).
 - **`since` moves on our own `ack`s too**, once `synced` for the list has arrived (Sync §4, ordering per connection). Without it a device that writes alone would never snapshot.
 - **Snapshots** follow Sync §7. Only our own acknowledged snapshot replaces stored content; others' are stored beside the updates (E2EE §7).
-- **Write errors:** `stale-epoch` catches up the log, opens our outbox items with the old key in the vault and seals them again (no plaintext outbox). `rate-limited` resends after 1 s. `forbidden`, `too-large` and `bad-request` drop the item; the edit stays in the document and goes out with the next snapshot.
+- **HTTP `429`** is waited out for its `Retry-After` and tried again (`retryRateLimited`), up to three times and for waits up to a minute, without a message; a sign-in starts again from a new challenge.
+- **Plan limits** (`list_limit`, `member_limit`) fail the step with an `ApiError` carrying `limit`, and the UI says it in one sentence. A list refused at creation is removed from the device. One made offline that meets the limit when it reaches the server stays on the device read-only (`ListDoc.noRoom`, every write refused) with a `no-room` notice; it is offered again at each connect and after a list is deleted, and unlocks with its content once the server takes it.
+- **Write errors:** `stale-epoch` catches up the log, opens our outbox items with the old key in the vault and seals them again (no plaintext outbox). `rate-limited` resends after 1 s, keeping its place in flight; at most 20 writes are in flight per socket, the rest wait their turn. `forbidden`, `too-large` and `bad-request` drop the item; the edit stays in the document and goes out with the next snapshot.
 
 ---
 

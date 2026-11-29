@@ -8,9 +8,6 @@ var (
 	// ErrNotUsable -> 410: invite is expired, revoked, or already consumed
 	// (E2EE §6: "Invites expire after 7 days and are single-use").
 	ErrNotUsable = errors.New("invite is no longer usable")
-	// ErrTooManyJoinRequests -> 429: per-invite join-request rate limit
-	// (Self-hosting: Limits: 10 per invite).
-	ErrTooManyJoinRequests = errors.New("too many join requests for this invite")
 	// ErrExpiryTooFar -> 400: expires_at exceeds the 7-day maximum.
 	ErrExpiryTooFar = errors.New("expires_at exceeds the 7-day maximum")
 	// ErrNoLogInvite -> 409: a link invite's package names an invite key

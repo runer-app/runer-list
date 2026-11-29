@@ -86,7 +86,7 @@ Live updates arriving during catch-up are held and delivered after it, in order,
 | `stale-epoch` | `header.epoch` isn't the list's current epoch | Fetch the log, open the new envelope, re-encrypt the outbox, resend |
 | `forbidden` | Not a member of the list (or it was deleted), or `header.author` isn't the session's identity | Unsubscribe; refresh lists |
 | `too-large` | Frame over a limit, or too many subscriptions | Send smaller updates |
-| `rate-limited` | Per-connection rate exceeded | Back off 1 s and retry |
+| `rate-limited` | Per-connection or per-account write rate exceeded | Back off 1 s and retry. Keep few writes in flight, so a refusal can't snowball |
 | `bad-request` | Malformed frame, a header not in canonical form, `type` not matching the frame, or `covers_seq` beyond the head. Also sent when catch-up fails; resubscribe | Bug; log and drop |
 
 ---
@@ -98,6 +98,7 @@ Live updates arriving during catch-up are held and delivered after it, in order,
 | `update` frame | 512 KiB |
 | `snapshot` frame | 16 MiB |
 | Writes per connection | 50/s |
+| Writes per account, all its connections together | 300 per minute per server instance (`SYNC_WRITES_PER_ACCOUNT_PER_MINUTE`) |
 | Subscribed lists per connection | 500 |
 | Connections per account | 10 per server instance |
 

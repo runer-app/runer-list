@@ -46,7 +46,7 @@ client ──HTTPS/WSS──► load balancer ──┼──► server:8080 ─
 
 What the instances share lives in PostgreSQL: login and rekey challenges, the join limit per invite, and live updates, which reach the other instances through `LISTEN/NOTIFY`. So each instance keeps **one PostgreSQL connection open for listening**: `DATABASE_URL` must reach PostgreSQL directly or through a pooler in session mode, not one in transaction mode, which can't carry `LISTEN`. That holds for a single instance too. Through such a pooler the server starts, but no live update arrives: every edit waits 10 s for its acknowledgement and then the socket closes. If an instance loses that connection, it closes its WebSockets and refuses new ones (`503`) until it listens again; the app reconnects and catches up.
 
-Some limits are **per instance**, so N instances allow N times as much: the per-IP limits on login challenges, sign-ups and invite package reads, and the WebSocket connections per account. The proof-of-work, not the counter, is what makes sign-up spam expensive. The join limit per invite is shared.
+Some limits are **per instance**, so N instances allow N times as much: the per-IP limits on login challenges, sign-ups and invite package reads, the WebSocket connections per account and the sync writes per account. The proof-of-work, not the counter, is what makes sign-up spam expensive. The join limit per invite, the lists per account and the people per list are shared.
 
 The session purge runs on every instance. Its deletes are idempotent, so this only repeats work.
 
@@ -68,9 +68,14 @@ All configuration comes from environment variables.
 | `SIGNUP_BURST_PER_IP` | no | `20` | Sign-ups one IP can make at once before the hourly rate applies |
 | `CHALLENGES_PER_IP_PER_MINUTE` | no | `120` | Login challenges per client IP |
 | `INVITE_READS_PER_IP_PER_MINUTE` | no | `30` | Unauthenticated invite package reads per client IP |
+| `LISTS_PER_ACCOUNT` | no | `50` | Lists an account can own, its Inbox aside. Lists it joined don't count |
+| `PEOPLE_PER_LIST` | no | `1` | People a list can have besides its owner. Open invites count, so the owner meets the limit when inviting, never the invitee when joining |
+| `SYNC_WRITES_PER_ACCOUNT_PER_MINUTE` | no | `300` | Sync writes (updates and snapshots) an account's connections share, on top of each connection's own limit ([Sync §6](protocol/sync-protocol.md#6-limits)) |
 | `NEW_DEVICE_NOTICE_GRACE_DAYS` | no | `14` | Days after the update that brought device ids (its migration) in which a new device makes no new-device notice, 0–365. Every existing device signs in with an id for the first time then. 0 turns the window off. |
 
 **Why the per-IP limits are loose.** Many people share one public IP: offices, schools, mobile carriers (carrier-grade NAT), VPNs and iCloud Private Relay. A tight per-IP cap locks out real users and barely slows an attacker who rotates IPs anyway. The per-IP caps are only flood guards; the **proof-of-work** is what makes every account cost something, whoever creates it. If sign-up abuse shows up, raise `SIGNUP_POW_BITS` first. Every sign-up logs one `signup` line and every refused one a `signup rate-limited` line, so a flood is visible as a spike. The server logs the limits it runs with at startup.
+
+**Rate limits and plan limits.** A rate limit answers `429 rate_limited` with `Retry-After` (on the WebSocket, a `rate-limited` error); the app waits and tries again without telling the user. The lists per account and the people per list are different: the server refuses with `403 list_limit` or `403 member_limit` and the limit, and the app says which limit was met. Nothing is ever removed for being over a limit. A list over one when you lower it keeps its members and keeps syncing; only adding someone is refused, also through an invite it already had open.
 
 **About `TRUSTED_PROXIES`:** per-IP rate limits use the client IP. If the proxy isn't trusted, every user appears to come from the proxy's address and they all share one rate-limit bucket. If you trust too much, clients can spoof their IP.
 
@@ -96,7 +101,8 @@ Deleting is immediate. There is no retention window and no way to undo a deletio
 
 | What | When it's removed |
 |---|---|
-| A list's content: its log, updates and snapshots | Kept while the list exists |
+| A list's content: its log, updates and snapshots | Kept while the list exists; old updates aren't trimmed |
+| An account | Kept until it is deleted, however long it is unused |
 | A deleted list (with log, memberships, invites, join requests, updates and snapshots) | At once, for every member |
 | A deleted account | At once, with every list it owns, its sessions and its join requests. Its public keys stay only inside the signed history of lists it had joined and that still exist, where the other members need them to verify what it wrote ([E2EE §8.4](protocol/e2ee-protocol.md#84-deleting-an-account)). |
 | Sessions | At once on logout, account key change or account deletion; expired ones by a purge that runs at startup and then every 24 hours |
@@ -111,6 +117,9 @@ Each purge logs one `retention purge complete` line with the count. Deleted data
 | Sign-up | 20 at once then 100 per hour per IP per instance, + 20-bit proof-of-work (all configurable) |
 | Sessions | 30 days idle, 180 days absolute |
 | Invite package reads | 30 per minute per IP per instance (configurable) |
+| Lists per account | 50 owned, the Inbox aside (configurable) |
+| People per list | 1 besides the owner, open invites included (configurable) |
+| Sync writes | 50/s per connection, and 300 per minute per account per instance (configurable) |
 | Join requests and link-invite accepts | 10 per invite (burst), then 10 a day, shared by all instances |
 | Invite lifetime | 7 days |
 | Log entry `ts` | at most 5 minutes in the future |

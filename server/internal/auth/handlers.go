@@ -88,8 +88,8 @@ type challengeRequest struct {
 }
 
 func (h *Handler) challenge(c *echo.Context) error {
-	if !h.challengeIPs.Allow(c.RealIP()) {
-		return ErrRateLimited
+	if err := h.challengeIPs.Check(c.RealIP()); err != nil {
+		return err
 	}
 
 	var req challengeRequest
@@ -219,9 +219,9 @@ func loginDeviceID(s string) ([]byte, error) {
 // signup handles first-login account creation. Requires identity fields and
 // a valid proof-of-work (E2EE §3.3).
 func (h *Handler) signup(c *echo.Context, authPub, nonce []byte, req loginRequest) (store.Account, error) {
-	if !h.signupIPs.Allow(c.RealIP()) {
+	if err := h.signupIPs.Check(c.RealIP()); err != nil {
 		slog.Warn("signup rate-limited") // a burst of these is a flood signal
-		return store.Account{}, ErrRateLimited
+		return store.Account{}, err
 	}
 	if req.IdentitySignPub == "" || req.IdentityAgreePub == "" || req.IdentityBundle == "" {
 		return store.Account{}, ErrInvalidCredentials

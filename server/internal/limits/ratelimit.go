@@ -10,6 +10,14 @@ import (
 // sweepInterval is how often Keyed drops idle limiters.
 const sweepInterval = time.Minute
 
+// Limited is a refusal by a rate limit: 429 with Retry-After. RetryAfter
+// is when the next call fits the budget again.
+type Limited struct {
+	RetryAfter time.Duration
+}
+
+func (l *Limited) Error() string { return "rate limited, retry after " + l.RetryAfter.String() }
+
 // Keyed is a set of per-key token-bucket rate limiters, e.g. one per client
 // IP.
 //
@@ -35,6 +43,12 @@ func NewKeyed(perSecond float64, burst int) *Keyed {
 
 // Allow reports whether the call for key is within budget right now.
 func (k *Keyed) Allow(key string) bool {
+	return k.Check(key) == nil
+}
+
+// Check spends one call for key: nil within budget, else a *Limited
+// saying when to retry. A refused call spends nothing.
+func (k *Keyed) Check(key string) error {
 	now := time.Now()
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -51,7 +65,12 @@ func (k *Keyed) Allow(key string) bool {
 		l = rate.NewLimiter(k.r, k.burst)
 		k.limiters[key] = l
 	}
-	return l.AllowN(now, 1)
+	r := l.ReserveN(now, 1)
+	if d := r.DelayFrom(now); d > 0 {
+		r.CancelAt(now)
+		return &Limited{RetryAfter: d}
+	}
+	return nil
 }
 
 // PerMinute is a convenience constructor for an N-per-minute budget.

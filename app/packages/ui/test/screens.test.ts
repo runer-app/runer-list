@@ -1085,6 +1085,71 @@ describe('sharing', () => {
   });
 });
 
+describe('plan limits', () => {
+  test('a new list past the limit says the limit, and no list is added', async () => {
+    server = new MemoryServer();
+    server.plan.listsPerAccount = 50;
+    const core = await person();
+    for (let i = 0; i < 50; i++) await core.createList(`List ${i}`);
+    await signedIn(core);
+    await fireEvent.click(nav().getByRole('button', { name: 'Add a list' }));
+    await capture('New list', 'One too many');
+    expect((await screen.findByRole('alert')).textContent).toBe('You can have up to 50 lists of your own.');
+    expect(value(core.lists).some((l) => l.name === 'One too many')).toBe(false);
+  });
+
+  test('a list made offline past the limit is announced and shown read-only', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    await core.createList('Home');
+    await signedIn(core);
+    server.offline = true;
+    server.drop();
+    await waitFor(() => expect(value(core.connection)).toBe('offline'));
+    await fireEvent.click(nav().getByRole('button', { name: 'Add a list' }));
+    await capture('New list', 'Camping');
+    await within(screen.getByRole('main')).findByRole('button', { name: 'Camping' });
+    server.plan.listsPerAccount = 1;
+    server.offline = false;
+    expect(await screen.findByText('Camping stays read-only on this device until you have room: you can have one list of your own.')).toBeTruthy();
+    expect(await screen.findByText('Read-only on this device: delete one of your lists to make room for it.')).toBeTruthy();
+    const id = value(core.lists).find((l) => l.name === 'Camping')!.id;
+    await startTyping();
+    await type('Tent');
+    expect(shape(core, id)).toEqual([]);
+  });
+
+  test('a second link while the first is open says how many people a list can be shared with', async () => {
+    server = new MemoryServer();
+    server.plan.peoplePerList = 1;
+    const alice = await person();
+    await alice.createList('Groceries');
+    await signedIn(alice);
+    await fireEvent.click(nav().getByRole('button', { name: 'Groceries' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Share “Groceries”' }));
+    await fireEvent.click(dialog.getByRole('button', { name: 'Make an invite link' }));
+    await dialog.findByRole('textbox', { name: 'Invite link' });
+    await fireEvent.click(dialog.getByRole('button', { name: 'Another link' }));
+    await fireEvent.click(dialog.getByRole('button', { name: 'Make an invite link' }));
+    expect((await dialog.findByRole('alert')).textContent).toBe('Each list can be shared with one person.');
+  });
+
+  test('a join to a full list says so', async () => {
+    server = new MemoryServer();
+    const [alice, bob] = [await person(), await person()];
+    const list = await alice.createList('Groceries');
+    const { link } = await alice.list(list).createInvite();
+    server.plan.peoplePerList = 0; // full, as a list from before the limit can be
+
+    await signedIn(bob);
+    await fireEvent.click(nav().getByRole('button', { name: 'Lists' }));
+    await capture('New list', link);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Join the list' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This list already has as many people as it can have.');
+  });
+});
+
 describe('settings', () => {
   test('the app version is shown', async () => {
     server = new MemoryServer();
