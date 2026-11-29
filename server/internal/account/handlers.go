@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"time"
 
 	"runer-api/internal/auth"
 	"runer-api/internal/httpx"
@@ -43,6 +44,7 @@ func (h *Handler) RegisterRoutes(g *echo.Group, requireSession echo.MiddlewareFu
 	g.POST("/account/rekey/challenge", h.rekeyChallenge, requireSession)
 	g.POST("/account/rekey", h.rekey, requireSession)
 	g.DELETE("/account", h.deleteAccount, requireSession)
+	g.POST("/account/devices/seen", h.devicesSeen, requireSession)
 }
 
 type accountView struct {
@@ -55,10 +57,27 @@ type accountView struct {
 	InboxID          *string `json:"inbox_id"`
 	SettingsSealed   *string `json:"settings_sealed"` // null until first set
 	SettingsGen      int     `json:"settings_gen"`
+	// NewDevices are the account's other devices this one hasn't been told
+	// about yet (E2EE §9.1); never their ids.
+	NewDevices []newDevice `json:"new_devices"`
+}
+
+type newDevice struct {
+	FirstSeen string `json:"first_seen"` // RFC 3339; sent back as devices/seen's until
 }
 
 func (h *Handler) getAccount(c *echo.Context) error {
 	acc, _ := auth.AccountFromContext(c)
+	newDevices := []newDevice{}
+	if sess, _ := auth.SessionFromContext(c); sess.DeviceID != nil {
+		seen, err := h.sessions.NewDevices(c.Request().Context(), acc.ID, sess.DeviceID)
+		if err != nil {
+			return err
+		}
+		for _, t := range seen {
+			newDevices = append(newDevices, newDevice{FirstSeen: t.UTC().Format(time.RFC3339Nano)})
+		}
+	}
 	var settingsSealed *string
 	if acc.SettingsSealed != nil {
 		s := base64.RawURLEncoding.EncodeToString(acc.SettingsSealed)
@@ -74,7 +93,33 @@ func (h *Handler) getAccount(c *echo.Context) error {
 		InboxID:          acc.InboxID,
 		SettingsSealed:   settingsSealed,
 		SettingsGen:      acc.SettingsGen,
+		NewDevices:       newDevices,
 	})
+}
+
+type devicesSeenRequest struct {
+	Until string `json:"until" validate:"required"`
+}
+
+// devicesSeen marks this device's notices up to until (the newest
+// first_seen it showed) as seen.
+func (h *Handler) devicesSeen(c *echo.Context) error {
+	acc, _ := auth.AccountFromContext(c)
+	sess, _ := auth.SessionFromContext(c)
+	var req devicesSeenRequest
+	if err := httpx.BindAndValidate(c, &req); err != nil {
+		return err
+	}
+	until, err := time.Parse(time.RFC3339Nano, req.Until)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid until")
+	}
+	if sess.DeviceID != nil {
+		if err := h.sessions.SeenDevices(c.Request().Context(), acc.ID, sess.DeviceID, until); err != nil {
+			return err
+		}
+	}
+	return httpx.JSONData(c, http.StatusOK, map[string]any{"seen": true})
 }
 
 // Bounds of sealed account settings: nonce(12) ‖ at least 1 byte ‖ tag(16),

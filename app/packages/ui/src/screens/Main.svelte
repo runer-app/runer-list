@@ -11,6 +11,7 @@
   import Logo from '../components/Logo.svelte';
   import Ring from '../components/Ring.svelte';
   import Notices from '../components/Notices.svelte';
+  import DeviceNotice from '../components/DeviceNotice.svelte';
   import TickNote from '../components/TickNote.svelte';
   import WarningBanner from '../components/WarningBanner.svelte';
   import UpdateBanner from '../components/UpdateBanner.svelte';
@@ -218,6 +219,7 @@
     {#if update}
       <UpdateBanner {update} />
     {/if}
+    <DeviceNotice {core} changeKey={() => go({ name: 'settings' })} />
     <Notices {core} />
     <TickNote />
 

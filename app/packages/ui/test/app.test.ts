@@ -159,4 +159,57 @@ describe('the app', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/\w/);
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeTruthy();
   });
+
+  test('a new device signing in shows a notice on the others, which leads to Change account key and stays dismissed', async () => {
+    const server = new MemoryServer();
+    /** A transport whose `fetched` resolves once `GET /v1/account` (where the notices come from) has answered. */
+    const watched = () => {
+      const inner = server.transport();
+      let done = () => {};
+      const fetched = new Promise<void>((r) => (done = r));
+      const transport: Transport = {
+        ...inner,
+        request: async (method, path, body) => {
+          const res = await inner.request(method, path, body);
+          if (method === 'GET' && path === '/v1/account' && res.status === 200) done();
+          return res;
+        },
+      };
+      return { transport, fetched };
+    };
+    const p = createMemoryPlatform({ transport: server.transport() });
+    const { core, accountKeyWords: words } = await ClientCore.signUp(p, SERVER, '', OPTS);
+    await core.stop();
+    const second = watched();
+    const other = createMemoryPlatform({ transport: second.transport });
+    await (await ClientCore.signIn(other, SERVER, words, OPTS))!.stop();
+    await second.fetched;
+
+    // The device that signed in isn't told about itself.
+    const otherAgain = watched();
+    render(App, { shell: shellOn({ ...other, transport: otherAgain.transport }) });
+    await screen.findByRole('navigation');
+    await otherAgain.fetched;
+    expect(screen.queryByText(/A new device signed in/)).toBeNull();
+    cleanup();
+
+    render(App, { shell: shellOn({ ...p, transport: server.transport() }) });
+    const day = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short' }).format(new Date());
+    expect(await screen.findByText(`A new device signed in on ${day}.`)).toBeTruthy();
+    expect(screen.getByText('Not you? Change your account key.')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Change account key' }));
+    expect(await screen.findByRole('button', { name: 'Replace key…' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByText(/A new device signed in/)).toBeNull());
+    cleanup();
+    for (const c of cores.splice(0)) await c.stop();
+
+    // Seen on this device: not shown again after a restart.
+    const later = watched();
+    render(App, { shell: shellOn({ ...p, transport: later.transport }) });
+    await screen.findByRole('navigation');
+    await later.fetched;
+    expect(screen.queryByText(/A new device signed in/)).toBeNull();
+  });
 });

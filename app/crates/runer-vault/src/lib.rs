@@ -10,7 +10,7 @@ mod vault;
 pub use runer_crypto::account::ServerMessage;
 pub use runer_crypto::content::SealedContent;
 pub use vault::{
-    AccountHandle, Applied, ContentKind, CreatedInvite, InviteHandle, InvitePreview, ListState, LogEvent, NewList,
-    OpenInvite, Opened, PublicId, Rejected, Rekeyed, RotationDue, SignUp, StoredAccount, Vault, VaultError,
+    AccountHandle, Applied, ContentKind, CreatedInvite, DeviceId, InviteHandle, InvitePreview, ListState, LogEvent,
+    NewList, OpenInvite, Opened, PublicId, Rejected, Rekeyed, RotationDue, SignUp, StoredAccount, Vault, VaultError,
     VaultWarning,
 };

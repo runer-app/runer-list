@@ -36,7 +36,15 @@ type Config struct {
 	SignupBurstPerIP          int
 	SignupPoWBits             int
 	InviteReadsPerIPPerMinute int
+
+	// NewDeviceNoticeGraceDays: devices first seen within this many days
+	// of the server update that brought device ids make no new-device
+	// notice, since every existing device gets its first id then.
+	NewDeviceNoticeGraceDays int
 }
+
+// DefaultNewDeviceNoticeGraceDays is NEW_DEVICE_NOTICE_GRACE_DAYS unset.
+const DefaultNewDeviceNoticeGraceDays = 14
 
 // PoW difficulty bounds: below 8 bits the work is trivial, above 28 a
 // phone takes minutes.
@@ -47,8 +55,8 @@ const (
 
 // Load reads configuration from the environment. Required: DATABASE_URL,
 // ORIGIN, PUBLIC_URL. Optional: LISTEN_ADDR (default ":8080"),
-// TRUSTED_PROXIES (comma-separated CIDRs, default none), and the limits
-// below (docs/self-hosting.md).
+// TRUSTED_PROXIES (comma-separated CIDRs, default none),
+// NEW_DEVICE_NOTICE_GRACE_DAYS (default 14), and the limits below (docs/self-hosting.md).
 func Load() (Config, error) {
 	cfg := Config{
 		ListenAddr:  envOr("LISTEN_ADDR", ":8080"),
@@ -84,6 +92,12 @@ func Load() (Config, error) {
 		{"INVITE_READS_PER_IP_PER_MINUTE", &cfg.InviteReadsPerIPPerMinute, 1, 1_000_000},
 	} {
 		if *v.dst, err = intEnv(v.name, v.min, v.max); err != nil {
+			return Config{}, err
+		}
+	}
+	cfg.NewDeviceNoticeGraceDays = DefaultNewDeviceNoticeGraceDays
+	if os.Getenv("NEW_DEVICE_NOTICE_GRACE_DAYS") != "" {
+		if cfg.NewDeviceNoticeGraceDays, err = intEnv("NEW_DEVICE_NOTICE_GRACE_DAYS", 0, 365); err != nil {
 			return Config{}, err
 		}
 	}

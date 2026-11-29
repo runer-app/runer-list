@@ -236,6 +236,8 @@ struct Account {
     bundle_gen: u64,
     /// The account's Inbox (lowercase hex), once known.
     inbox: Option<String>,
+    /// Sent at every login, so the server tells a restart from a new device (E2EE §3.4).
+    device_id: DeviceId,
     /// A change the server hasn't confirmed yet.
     pending: Option<Pending>,
     /// In the keychain and the store: from a confirmed sign-up, or a sign-in once the identity is loaded.
@@ -284,6 +286,10 @@ pub struct Rekeyed {
     pub bundle: Vec<u8>,
 }
 
+/// An install's random id for one account (E2EE §3.4). Per account, so two
+/// accounts on one device don't share it.
+pub type DeviceId = [u8; 16];
+
 /// The first `bundle_gen` the server gives an account.
 const FIRST_BUNDLE_GEN: u64 = 1;
 
@@ -297,6 +303,7 @@ impl Account {
             identity: None,
             bundle_gen: 0,
             inbox: None,
+            device_id: random_bytes(),
             pending: None,
             saved: false,
             lists: HashMap::new(),
@@ -341,9 +348,11 @@ struct Record<'a> {
     identity: &'a Identity,
     bundle_gen: u64,
     inbox: Option<&'a str>,
+    device_id: &'a DeviceId,
 }
 
-const RECORD_VERSION: u8 = 1;
+/// 2 added the device id; a version 1 record gets one when it is opened.
+const RECORD_VERSION: u8 = 2;
 const CACHE_KEY: &str = "cache-key";
 
 fn record_name(account: &str) -> String {
@@ -373,9 +382,10 @@ fn key_name(account: &str, list: &str, epoch: u64) -> String {
     format!("key/{account}/{list}/{epoch:016}")
 }
 
-/// `version ‖ sign_seed(32) ‖ agree_private(32) ‖ uint64be(bundle_gen) ‖ has_inbox ‖ inbox(32) ‖ server`.
+/// `version ‖ sign_seed(32) ‖ agree_private(32) ‖ uint64be(bundle_gen) ‖ has_inbox ‖ inbox(32) ‖ device_id(16) ‖ server`.
+/// Version 1 had no `device_id`.
 fn encode_record(r: &Record<'_>) -> Zeroizing<Vec<u8>> {
-    let mut out = Zeroizing::new(Vec::with_capacity(1 + 2 * KEY_LEN + 8 + 1 + 32 + r.server.len()));
+    let mut out = Zeroizing::new(Vec::with_capacity(1 + 2 * KEY_LEN + 8 + 1 + 32 + 16 + r.server.len()));
     out.push(RECORD_VERSION);
     out.extend_from_slice(&r.identity.sign.seed()[..]);
     out.extend_from_slice(&r.identity.agree.private_key()[..]);
@@ -383,20 +393,39 @@ fn encode_record(r: &Record<'_>) -> Zeroizing<Vec<u8>> {
     let inbox = r.inbox.and_then(|i| list_id_bytes(i).ok());
     out.push(u8::from(inbox.is_some()));
     out.extend_from_slice(&inbox.unwrap_or([0; 32]));
+    out.extend_from_slice(r.device_id);
     out.extend_from_slice(r.server.as_bytes());
     out
 }
 
-/// The record's identity, `bundle_gen`, Inbox and server; `None` if it isn't one.
-fn decode_record(p: &[u8]) -> Option<(Identity, u64, Option<String>, String)> {
-    const SERVER: usize = 1 + 2 * KEY_LEN + 8 + 1 + 32;
-    if p.len() < SERVER || p[0] != RECORD_VERSION {
+/// A stored account record as read back.
+struct Decoded {
+    identity: Identity,
+    bundle_gen: u64,
+    inbox: Option<String>,
+    /// `None` in a version 1 record.
+    device_id: Option<DeviceId>,
+    server: String,
+}
+
+/// The record, of either version; `None` if it isn't one.
+fn decode_record(p: &[u8]) -> Option<Decoded> {
+    const DEVICE: usize = 1 + 2 * KEY_LEN + 8 + 1 + 32;
+    let server = match p.first()? {
+        1 => DEVICE,
+        2 => DEVICE + 16,
+        _ => return None,
+    };
+    if p.len() < server {
         return None;
     }
-    let identity = Identity::from_secrets(&p[1..33], &p[33..65]).ok()?;
-    let bundle_gen = u64::from_be_bytes(p[65..73].try_into().ok()?);
-    let inbox = (p[73] == 1).then(|| encode_hex(&p[74..106]));
-    Some((identity, bundle_gen, inbox, String::from_utf8(p[SERVER..].to_vec()).ok()?))
+    Some(Decoded {
+        identity: Identity::from_secrets(&p[1..33], &p[33..65]).ok()?,
+        bundle_gen: u64::from_be_bytes(p[65..73].try_into().ok()?),
+        inbox: (p[73] == 1).then(|| encode_hex(&p[74..106])),
+        device_id: (server > DEVICE).then(|| p[DEVICE..server].try_into().expect("16 bytes")),
+        server: String::from_utf8(p[server..].to_vec()).ok()?,
+    })
 }
 
 fn storage(e: StorageError) -> VaultError {
@@ -460,16 +489,33 @@ impl Vault {
         Ok(vault)
     }
 
-    fn load_account(&self, name: &str, sealed: &[u8], handle: &str) -> Result<Option<Account>, VaultError> {
+    fn load_account(&mut self, name: &str, sealed: &[u8], handle: &str) -> Result<Option<Account>, VaultError> {
         let Ok(p) = aes_gcm_open_box(&self.cache_key, sealed, name.as_bytes()) else { return Ok(None) };
-        let Some((identity, bundle_gen, inbox, server)) = decode_record(&p) else { return Ok(None) };
+        let Some(d) = decode_record(&p) else { return Ok(None) };
         let Some(key) = self.keychain.get(&account_key_name(handle)).map_err(storage)? else { return Ok(None) };
         let Ok(key) = <[u8; 16]>::try_from(&key[..]) else { return Ok(None) };
-        let mut acct = Account::new(&server, Zeroizing::new(key))?;
-        acct.identity = Some(identity);
-        acct.bundle_gen = bundle_gen;
-        acct.inbox = inbox;
+        let mut acct = Account::new(&d.server, Zeroizing::new(key))?;
+        acct.bundle_gen = d.bundle_gen;
+        acct.inbox = d.inbox;
         acct.saved = true;
+        match d.device_id {
+            Some(id) => acct.device_id = id,
+            // From before device ids: the fresh one is kept from now on.
+            None => put_record(
+                &mut *self.store,
+                &self.cache_key,
+                handle,
+                &Record {
+                    server: &acct.server,
+                    key: &acct.key,
+                    identity: &d.identity,
+                    bundle_gen: acct.bundle_gen,
+                    inbox: acct.inbox.as_deref(),
+                    device_id: &acct.device_id,
+                },
+            )?,
+        }
+        acct.identity = Some(d.identity);
         Ok(Some(acct))
     }
 
@@ -618,6 +664,7 @@ impl Vault {
             identity: acct.identity()?,
             bundle_gen: acct.bundle_gen,
             inbox: acct.inbox.as_deref(),
+            device_id: &acct.device_id,
         };
         persist(&mut *self.store, &mut *self.keychain, &self.cache_key, account, &r)?;
         let acct = self.account_mut(account)?;
@@ -631,6 +678,11 @@ impl Vault {
         self.erase(account)?;
         self.accounts.remove(account);
         Ok(())
+    }
+
+    /// The id this install sends at every login for the account (E2EE §3.4).
+    pub fn device_id(&self, account: &str) -> Result<DeviceId, VaultError> {
+        Ok(self.account(account)?.device_id)
     }
 
     pub fn show_words(&self, account: &str) -> Result<Vec<String>, VaultError> {
@@ -691,6 +743,7 @@ impl Vault {
             identity: &identity,
             bundle_gen,
             inbox: acct.inbox.as_deref(),
+            device_id: &acct.device_id,
         };
         // A saved account's key is already in the keychain: writing it again
         // makes macOS ask for Keychain access on every start.
@@ -733,6 +786,7 @@ impl Vault {
                 identity: acct.identity()?,
                 bundle_gen: acct.bundle_gen + 1,
                 inbox: acct.inbox.as_deref(),
+                device_id: &acct.device_id,
             };
             persist(&mut *self.store, &mut *self.keychain, &self.cache_key, account, &r)?;
         }
@@ -761,6 +815,7 @@ impl Vault {
                 identity,
                 bundle_gen: acct.bundle_gen,
                 inbox: Some(list),
+                device_id: &acct.device_id,
             };
             persist(&mut *self.store, &mut *self.keychain, &self.cache_key, account, &r)?;
         }

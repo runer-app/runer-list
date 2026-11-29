@@ -54,6 +54,7 @@ interface NativeVault {
   confirmSignUp(account: string): string[];
   signOut(account: string): void;
   showWords(account: string): string[];
+  deviceId(account: string): Uint8Array;
   sealAccountSettings(account: string, json: string): Uint8Array;
   openAccountSettings(account: string, sealed: Uint8Array): string;
   signServerMessage(account: string, kind: string, nonce: Uint8Array): Uint8Array;
@@ -193,6 +194,10 @@ export class NodeVault implements Vault {
 
   async signOut(account: AccountHandle) {
     call(() => this.native.signOut(account));
+  }
+
+  async deviceId(account: AccountHandle) {
+    return call(() => this.native.deviceId(account));
   }
 
   async showWords(account: AccountHandle) {

@@ -328,6 +328,11 @@ impl Vault {
     }
 
     #[napi]
+    pub fn device_id(&self, account: String) -> Result<Uint8Array> {
+        self.inner.device_id(&account).map(|id| bytes(&id)).map_err(err)
+    }
+
+    #[napi]
     pub fn seal_account_settings(&self, account: String, json: String) -> Result<Uint8Array> {
         self.inner.seal_account_settings(&account, &json).map(|b| bytes(&b)).map_err(err)
     }

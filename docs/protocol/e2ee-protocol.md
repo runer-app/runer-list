@@ -73,6 +73,7 @@ The **Identity key pair** (Ed25519 signing + X25519 agreement) is generated rand
 | `identity_bundle`, `bundle_gen` | Ciphertext for new devices: `nonce(12) ‖ AES-256-GCM(wrap, 0x01 ‖ sign_seed(32) ‖ agree_private(32), AD = auth_pub ‖ uint64be(bundle_gen))`. The leading `0x01` is the bundle format version. `bundle_gen` increments on every rekey; clients warn if the server serves a lower one. |
 | `settings_sealed` (nullable), `settings_gen` | The account's settings, the same on every device. Opaque to the server: `nonce(12) ‖ AES-256-GCM(HKDF(identity_agree_private, "runer/v1/account-settings"), UTF-8 JSON, AD = "runer/v1/account-settings" ‖ 0x00 ‖ identity_sign_pub)`. The JSON is a client concern: an object with a format version `v`, and unknown fields from a newer client are kept, never dropped. The optional account name lives in this JSON, so the server never sees it; the name collaborators see is the one the client copies into each shared list's encrypted document (and `owner_name` and `enc_display_name` when inviting and joining, §6), any of which may be empty. Empty until first set, replaced with `PUT /account/settings`. `settings_gen` increments on every write, and a write must name the current one: the server can't merge what it can't read, so a device that lost the race refetches, reapplies its change and retries. |
 | `created_at`, `last_seen_at` | Activity. |
+| Devices: `device_id`, `first_seen_at`, `notify`, `notices_seen_at`, one row per device the account signed in from | Telling a restart from a new device, and the other devices when one is new (§3.4). |
 
 All of it is deleted with the account (§8.4).
 
@@ -83,15 +84,18 @@ The Account Key has 128 bits of entropy, so a stolen database offers no offline 
 1. Derive the auth key from the Account Key.
 2. `POST /auth/challenge {auth_pub}` → a 32-byte nonce, bound to `auth_pub`, single-use, valid 60 s. Same answer whether or not the account exists.
 3. Sign `"runer/v1/login" || 0x00 || uint16be(len(server_url)) || server_url || nonce`. `server_url` is the API base URL **the client connected to**, never one the server supplies; the server compares it with its `PUBLIC_URL`, so a signature can't be relayed to another server. Rekey uses the same construction with `"runer/v1/rekey"`.
-4. The server issues a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) and records a session row.
+4. The login also carries `device_id`: 16 random bytes the client picked for this account on this install and keeps in the vault (§3.5). It is not signed and is not a credential; it only tells the server which device this is. The server issues a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) and records a session row with the device id.
 5. The client fetches and decrypts the Identity Bundle.
+
+**Devices.** The server keeps one row per `(account, device_id)`, made at the device's first login; a restart or an app update sends the same id and adds none. A login without `device_id` (an older app) counts as a new device every time, so leaving it out can't keep the other devices from being told. A new row gets `notify` unless it was first seen within the server's quiet window after the update that brought device ids (`NEW_DEVICE_NOTICE_GRACE_DAYS`, default 14), when every existing device signs in with an id for the first time. `GET /account` lists, as `new_devices: [{first_seen}]`, the devices with `notify` first seen after the calling device's `notices_seen_at`, never the caller itself and never an id; a new device starts with `notices_seen_at` at its own first sign-in, so it isn't told about older ones. `POST /account/devices/seen {until}` moves the caller's `notices_seen_at` forward to the newest `first_seen` it showed, never back, so a device that signs in in between is still shown. The id is per account, so two accounts on one install can't be linked by it.
 
 Sessions expire after 30 days idle and 180 days absolute; the client silently re-authenticates from the stored Account Key. A session that ends is deleted; a client that can no longer log in (the key changed, the account is gone) stops and asks the user. The token is 256 random bits; the server stores its SHA-256. The client makes all HTTP and WebSocket calls from Tauri's Rust side, which holds the cookie. The server checks `Origin` on every mutation and on the WebSocket upgrade.
 
 ## 3.5 What the device keeps
 
 - In the **OS keychain**: the Account Key and a random 256-bit device cache key.
-- In the app's local database, encrypted under the device cache key: identity keys, list keys, and the **encrypted** server messages (with their `seq`), never plaintext.
+- In the app's local database, encrypted under the device cache key: identity keys, list keys, each account's device id (§3.4), and the **encrypted** server messages (with their `seq`), never plaintext.
+- Never the session cookie: it lives in memory, so every start logs in again.
 
 Plaintext document state and the search index exist only in memory and are rebuilt at startup.
 
@@ -379,7 +383,7 @@ Deleting an account deletes every list it owns, at once and for all members: the
 
 A list the account is only a member of is different. The server can't take an account out of it: membership is what the signed log says, and the server holds no key that could sign for a member. So the server refuses to delete an account that is still a member of a list it doesn't own, and the client appends a `leave` to each such list first. To the other members that is an ordinary leave (§8.2): the next remaining member to come online rotates the key. Nothing new appears in any log.
 
-The server then deletes the account at once, in one step with its owned lists: the row with its keys, Identity Bundle and settings (§3.3), its sessions and its join requests. Nothing is kept for later and nothing can be restored. No stored update, invite or log entry points at the account: the server records no author for them, since members check authorship against the key in the signed bytes (§4.2, §7).
+The server then deletes the account at once, in one step with its owned lists: the row with its keys, Identity Bundle and settings (§3.3), its sessions, its device rows and its join requests. Nothing is kept for later and nothing can be restored. No stored update, invite or log entry points at the account: the server records no author for them, since members check authorship against the key in the signed bytes (§4.2, §7).
 
 **What remains.** The account's public identity keys stay only inside the signed history of the lists it left that still exist: the log entries it signed or that name it (its `add` or `join`, its `leave`) and the `author` of its update and snapshot headers. The other members need them there to verify that history, and still can. No account row, session or other record ties those keys to anything on the server any more.
 
@@ -393,7 +397,8 @@ The server then deletes the account at once, in one step with its owned lists: t
 
 | Situation | What the user does | Result |
 |---|---|---|
-| New device | Type the Account Key | Full access. |
+| New device | Type the Account Key | Full access. The other devices show "A new device signed in on <date>. Not you? Change your account key." once (§3.4). |
+| Someone else signed in with a leaked key | The notice on the user's devices; change account key (§9.2) | The unknown device's session ends and it can't log in again. |
 | Lost the paper key, still logged in | Settings → Show account key | Nothing lost |
 | Lost a device, or it was stolen, or the key leaked | Change account key (§9.2) | Its session ends and it can't log in again. Other devices sign in with the new key. |
 | Lost the Account Key **and** every device | New account; list owners re-invite it | Shared lists restored; personal lists lost |
@@ -440,6 +445,7 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 # 11. Server enforcement summary
 
 - Session auth by Account Key challenge (§3.4); expiry; `Origin` check on mutations and the WebSocket upgrade.
+- Device rows and which devices are new (§3.4). A malicious server can hide a new device; the notice guards against someone else holding the Account Key, not against the server.
 - Log verification and compare-and-swap append (§4.3).
 - Membership check on every read, subscribe and write; current-epoch check on writes.
 - Socket close and access denial on removal.

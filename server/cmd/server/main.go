@@ -55,6 +55,7 @@ func run() error {
 	e, err := server.New(ctx, pool, server.Options{
 		Origin: cfg.Origin, PublicURL: cfg.PublicURL, TrustedProxies: cfg.TrustedProxies,
 		Limits: lim, InviteReadsPerIPPerMinute: cfg.InviteReadsPerIPPerMinute,
+		DeviceNoticeGrace: time.Duration(cfg.NewDeviceNoticeGraceDays) * 24 * time.Hour,
 	})
 	if err != nil {
 		return err

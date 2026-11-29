@@ -136,6 +136,10 @@ export class TauriVault implements Vault {
     await this.call('sign_out', { account });
   }
 
+  async deviceId(account: AccountHandle) {
+    return b(await this.call<B64>('device_id', { account }));
+  }
+
   showWords(account: AccountHandle) {
     return this.call<string[]>('show_words', { account });
   }

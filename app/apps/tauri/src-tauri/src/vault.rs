@@ -291,6 +291,12 @@ pub async fn vault_show_words(vault: S<'_>, account: String) -> Result<Vec<Strin
     vault.with(|v| Ok(v.show_words(&account)?))
 }
 
+/// Sent at every login (E2EE §3.4); not a credential.
+#[tauri::command]
+pub async fn vault_device_id(vault: S<'_>, account: String) -> Result<B64> {
+    vault.with(|v| Ok(v.device_id(&account)?[..].into()))
+}
+
 #[tauri::command]
 pub async fn vault_seal_account_settings(vault: S<'_>, account: String, json: String) -> Result<B64> {
     vault.with(|v| Ok(B64(v.seal_account_settings(&account, &json)?)))

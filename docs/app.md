@@ -249,6 +249,8 @@ interface Notifier {
 - **Origin.** The Rust transport sends `Origin: tauri://localhost` on everything.
 - **Protocol level** (API reference: Protocol level). The Rust transport sends `Runer-Protocol` (`PROTOCOL_LEVEL` in `src-tauri/src/net.rs` and in client-core, both tested against `protocol/version.json`). Every response goes through one check (`data()` in `src/account/`): `426 client_too_old` means this app is too old, and a lower `Runer-Protocol` from the server (missing counts as 1) means the server is. Either sets `Account.update`: sync stops as `update-app` or `update-server` and the app shows "Update needed" or "This server needs an update" in place of everything else. Sign-in and sign-up show the same text.
 - **Login** signs the URL the client connected to, never one the server supplies (E2EE §3.4).
+- **Device id**: every login sends the account's `device_id` from the vault (E2EE §3.4): the same on every start and after an update, new after a sign-out and sign-in.
+- **New-device notice** (E2EE §9.1): `Account.newDevices` holds the `new_devices` dates from `GET /v1/account`, fetched with the settings (at start, every connection and foreground, §3.7). The banner says "A new device signed in on 3 Oct. Not you? Change your account key.", with a button to Settings; Dismiss (`dismissNewDevices`) sends `POST /v1/account/devices/seen` with the newest date shown, so the server doesn't show those on this device again. An older server sends no `new_devices`: no banner.
 - **Re-auth is silent**: the vault signs a new login when a session is lost or expired. If the server refuses it twice (`401 invalid_credentials`; once can be a stale challenge), the key changed or the account is gone: sync stops as `signed-out`, and the app shows a screen that clears this device and goes to sign-in with the account key. A network failure never does this.
 
 ### 5.1 Reconnect and lifecycle
@@ -365,6 +367,7 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 | Settings | Show/change account key, notifications, links to runer.app's privacy and support pages, name, appearance, sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
 | Help | What can be typed, from the parser's own examples |
 | Security warnings | Banner and detail for every `SecurityWarning` (§3.3) |
+| New-device notice | Banner on every screen until dismissed (§5) |
 | Update needed | The server can't serve this app (§5): "Update needed", with the restart button when the desktop updater has one ready, or "This server needs an update". Nothing else is shown |
 
 **Appearance** is a theme (Default, Harbor, Ember) and a mode (System, Light, Dark), for this device and not the account. It lives in the webview's `localStorage` (`appearance.svelte.ts` in `packages/ui`), outside `LocalStore`, because it holds before sign-in and is read synchronously before the first paint. The entry calls `startAppearance()`, which sets `data-theme` and `data-mode` (light or dark, resolved from the system setting for System) on the root element. The colors are tokens in `theme.css`, one block per theme and mode; a new theme is one more pair of blocks and a name in `THEMES`.
@@ -414,7 +417,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 | Data | Where |
 |---|---|
 | Account Keys (`account/<handle>`), device cache key (`cache-key`) | OS keychain, read only by the vault |
-| Identity secrets, bundle_gen, server (`acct/<handle>`); verified log entries (`log/<handle>/<list>/<seq>`) | Vault store, sealed under the cache key |
+| Identity secrets, bundle_gen, server, device id (`acct/<handle>`, format version 2; a version 1 record gets a device id when opened); verified log entries (`log/<handle>/<list>/<seq>`) | Vault store, sealed under the cache key |
 | Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
 | Yjs documents, search index, Today, My tasks | Memory only |
 | Scheduled reminders | OS notification store, plaintext (§7.2) |

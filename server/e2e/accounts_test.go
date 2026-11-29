@@ -79,7 +79,7 @@ func newTestServer(t *testing.T, challengeTTL time.Duration) (baseURL string, po
 	t.Cleanup(func() {
 		if _, err := shared.pool.Exec(context.Background(), `TRUNCATE
 			accounts, sessions, groups, group_log, memberships, invites, join_requests, group_invites,
-			list_updates, list_snapshots, challenges, invite_join_budget RESTART IDENTITY CASCADE`); err != nil {
+			list_updates, list_snapshots, challenges, invite_join_budget, devices RESTART IDENTITY CASCADE`); err != nil {
 			t.Errorf("truncate after test: %v", err)
 		}
 	})

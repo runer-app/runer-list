@@ -40,6 +40,10 @@ type Options struct {
 	// InviteReadsPerIPPerMinute caps unauthenticated invite package reads;
 	// zero means DefaultInviteReadsPerIPPerMinute.
 	InviteReadsPerIPPerMinute int
+	// DeviceNoticeGrace is how long after devices came in (migration 0008)
+	// a new device makes no notice; zero means none. Production passes
+	// config's NEW_DEVICE_NOTICE_GRACE_DAYS.
+	DeviceNoticeGrace time.Duration
 	// MinProtocolLevel is the lowest protocol level /v1 accepts; zero means
 	// the MinProtocolLevel constant. Only tests change it.
 	MinProtocolLevel int
@@ -146,7 +150,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	}
 	syncHandler.RegisterRoutes(v1, requireSession)
 
-	authHandler := auth.NewHandler(accounts, sessions, challenges, opts.PublicURL, opts.ChallengeTTL, opts.Limits, syncHandler, grouplog.ParseGenesis)
+	authHandler := auth.NewHandler(accounts, sessions, challenges, opts.PublicURL, opts.ChallengeTTL, opts.Limits, syncHandler, grouplog.ParseGenesis, opts.DeviceNoticeGrace)
 	authHandler.RegisterRoutes(v1, requireSession)
 
 	accountHandler := account.NewHandler(accounts, sessions, challenges, opts.PublicURL, syncHandler)

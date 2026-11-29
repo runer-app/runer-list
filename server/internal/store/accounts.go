@@ -191,7 +191,7 @@ const ownedLists = `SELECT g.id, g.head_seq FROM groups g
 
 // Delete deletes an account at once, in one transaction: every list it
 // owns (its Inbox and the lists it shares, for all their members), its
-// sessions, its join requests (approved ones too), its pending rekey
+// sessions and devices, its join requests (approved ones too), its pending rekey
 // challenges and the account row with its keys, bundle and settings. No
 // history row points at an account, so nothing keeps it. It returns the
 // deleted lists that had other members.
@@ -264,6 +264,7 @@ func (a *Accounts) Delete(ctx context.Context, id string) ([]DeletedList, error)
 	}
 	for _, stmt := range []string{
 		`DELETE FROM sessions WHERE account_id = $1`,
+		`DELETE FROM devices WHERE account_id = $1`,
 		`DELETE FROM join_requests WHERE account_id = $1`,
 		`DELETE FROM challenges WHERE kind = 'rekey' AND subject = $1::text`,
 		`DELETE FROM accounts WHERE id = $1`,

@@ -4,6 +4,7 @@ package auth
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"log/slog"
@@ -49,6 +50,7 @@ type Handler struct {
 	powBits      int           // advertised in every challenge response
 	conns        ConnCloser
 	parseGenesis GenesisParser
+	deviceGrace  time.Duration // no notices for devices first seen this soon after devices came in
 }
 
 // GenesisParser checks an Inbox genesis for the identity being registered
@@ -59,7 +61,7 @@ type GenesisParser func(raw, sig, signPub, agreePub []byte) (store.LogEntry, err
 // parameter (rather than a package constant) so tests can inject a short
 // TTL and exercise real expiry without sleeping 60s; production always
 // passes DefaultChallengeTTL.
-func NewHandler(accounts *store.Accounts, sessions *store.Sessions, challenges *store.Challenges, serverURL string, challengeTTL time.Duration, lim Limits, conns ConnCloser, parseGenesis GenesisParser) *Handler {
+func NewHandler(accounts *store.Accounts, sessions *store.Sessions, challenges *store.Challenges, serverURL string, challengeTTL time.Duration, lim Limits, conns ConnCloser, parseGenesis GenesisParser, deviceGrace time.Duration) *Handler {
 	return &Handler{
 		accounts:     accounts,
 		sessions:     sessions,
@@ -70,6 +72,7 @@ func NewHandler(accounts *store.Accounts, sessions *store.Sessions, challenges *
 		powBits:      lim.SignupPoWBits,
 		conns:        conns,
 		parseGenesis: parseGenesis,
+		deviceGrace:  deviceGrace,
 	}
 }
 
@@ -112,6 +115,9 @@ type loginRequest struct {
 	AuthPub string `json:"auth_pub" validate:"required"`
 	Nonce   string `json:"nonce" validate:"required"`
 	Sig     string `json:"sig" validate:"required"`
+	// DeviceID is the install's random id (E2EE §3.4). An older app sends
+	// none and counts as a new device every time.
+	DeviceID string `json:"device_id"`
 
 	// Signup-only fields. Present together, or not at all.
 	IdentitySignPub  string `json:"identity_sign_pub"`
@@ -142,6 +148,11 @@ func (h *Handler) login(c *echo.Context) error {
 		return ErrInvalidCredentials
 	}
 
+	deviceID, err := loginDeviceID(req.DeviceID)
+	if err != nil {
+		return err
+	}
+
 	if ok, err := h.challenges.consume(c.Request().Context(), base64.RawURLEncoding.EncodeToString(authPub), nonce); err != nil {
 		return err
 	} else if !ok {
@@ -169,7 +180,7 @@ func (h *Handler) login(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	sess, err := h.sessions.Create(ctx, acc.ID, authPub, hash)
+	sess, err := h.sessions.Create(ctx, acc.ID, authPub, hash, deviceID, h.deviceGrace)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrInvalidCredentials // rekeyed or deleted since the lookup above
 	}
@@ -184,6 +195,25 @@ func (h *Handler) login(c *echo.Context) error {
 		"session_id": sess.ID,
 		"inbox_id":   acc.InboxID,
 	})
+}
+
+// DeviceIDSize is the length of a device id (E2EE §3.4).
+const DeviceIDSize = 16
+
+// loginDeviceID decodes the login's device id. Without one the login is
+// from a device never seen before: a fresh random id, so leaving it out
+// can't keep the other devices from being told.
+func loginDeviceID(s string) ([]byte, error) {
+	if s == "" {
+		id := make([]byte, DeviceIDSize)
+		_, _ = rand.Read(id)
+		return id, nil
+	}
+	id, err := httpx.DecodeKey(s, DeviceIDSize)
+	if err != nil {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, "invalid device_id")
+	}
+	return id, nil
 }
 
 // signup handles first-login account creation. Requires identity fields and

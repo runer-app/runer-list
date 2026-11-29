@@ -174,6 +174,7 @@ pub fn run() {
             vault::vault_seal_account_settings,
             vault::vault_open_account_settings,
             vault::vault_sign_server_message,
+            vault::vault_device_id,
             vault::vault_load_identity,
             vault::vault_change_account_key,
             vault::vault_commit_account_key,

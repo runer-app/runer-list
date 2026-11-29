@@ -18,6 +18,7 @@
     "allow-vault-confirm-sign-up",
     "allow-vault-sign-out",
     "allow-vault-show-words",
+    "allow-vault-device-id",
     "allow-vault-seal-account-settings",
     "allow-vault-open-account-settings",
     "allow-vault-sign-server-message",

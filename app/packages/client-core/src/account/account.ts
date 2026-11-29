@@ -94,6 +94,14 @@ export class Account {
    * from the list, where `ClientCore` writes it.
    */
   readonly name = new Writable<string>('');
+  /**
+   * When each new device signed in to this account, oldest first: those
+   * this device hasn't been told about yet (E2EE §9.1). The server decides
+   * which are new; it never names this device. Empty until it says.
+   */
+  readonly newDevices = new Writable<Date[]>([]);
+  /** The server's `first_seen` of the newest in `newDevices`, which `dismissNewDevices` sends back. */
+  private newDevicesUntil: string | null = null;
   /** The account's settings as this device knows them; `{v}` alone until one is set. */
   readonly settings = new Writable<AccountSettings>({ v: SETTINGS_VERSION });
   /** Set once the server can't serve this app (`updateNeeded`): sync stops and the UI asks for the update. */
@@ -157,6 +165,7 @@ export class Account {
           auth_pub: toBase64url(s.authPub),
           nonce,
           sig: toBase64url(await vault.signServerMessage(s.account, 'login', n)),
+          device_id: toBase64url(await vault.deviceId(s.account)),
           identity_sign_pub: toBase64url(s.identity.signPub),
           identity_agree_pub: toBase64url(s.identity.agreePub),
           identity_bundle: toBase64url(s.bundle),
@@ -304,7 +313,11 @@ export class Account {
 
   private async exchangeSettings(): Promise<void> {
     for (let lost = 0; ; lost++) {
-      const r = await this.request<{ settings_sealed?: string | null; settings_gen?: number }>('GET', '/v1/account');
+      const r = await this.request<{ settings_sealed?: string | null; settings_gen?: number; new_devices?: { first_seen: string }[] }>(
+        'GET',
+        '/v1/account',
+      );
+      this.showNewDevices(r.new_devices ?? []);
       // A blob that doesn't open is ignored, and replaced by the next change.
       const theirs = r.settings_sealed ? await this.openSettings(fromBase64url(r.settings_sealed)) : null;
       const unsent = this.unsentSettings;
@@ -387,6 +400,20 @@ export class Account {
     this.notices.set([...this.notices.value, { kind: 'lost-access', list, name }]);
   }
 
+  private showNewDevices(devices: { first_seen: string }[]): void {
+    this.newDevicesUntil = devices.at(-1)?.first_seen ?? null;
+    this.newDevices.set(devices.map((d) => new Date(d.first_seen)));
+  }
+
+  /** The user has seen the new-device notice: the server won't show these to this device again. A device that signed in since still comes. */
+  async dismissNewDevices(): Promise<void> {
+    const until = this.newDevicesUntil;
+    if (until === null) return;
+    this.newDevices.set([]);
+    this.newDevicesUntil = null;
+    await this.request('POST', '/v1/account/devices/seen', { until });
+  }
+
   showWords(): Promise<string[]> {
     return this.platform.vault.showWords(this.handle);
   }
@@ -461,7 +488,8 @@ async function loginWith(platform: Platform, account: AccountHandle, authPub: Ui
   const auth_pub = toBase64url(authPub);
   const { nonce } = await data<{ nonce: string }>(platform.transport.request('POST', '/v1/auth/challenge', { auth_pub }));
   const sig = await platform.vault.signServerMessage(account, 'login', fromBase64url(nonce));
-  return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig) }));
+  const device_id = toBase64url(await platform.vault.deviceId(account));
+  return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig), device_id }));
 }
 
 type Response = { status: number; headers?: Record<string, string>; body: unknown };

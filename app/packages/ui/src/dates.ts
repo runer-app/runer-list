@@ -106,6 +106,11 @@ export function fromLocalInput(v: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** "3 Oct", for the day a device signed in. */
+export function dayLabel(d: Date): string {
+  return dayMonth.format(d);
+}
+
 /** "3 Oct, 14:05", for invite expiry. */
 export function instantLabel(ms: number): string {
   const d = new Date(ms);

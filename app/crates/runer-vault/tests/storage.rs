@@ -167,3 +167,42 @@ fn a_damaged_log_is_dropped_and_a_lost_cache_key_clears_the_store() {
     assert!(d.open().accounts().is_empty());
     assert!(store.scan("acct/").unwrap().is_empty());
 }
+
+#[test]
+fn the_device_id_is_per_account_and_survives_a_restart() {
+    let d = Device::default();
+    let mut v = d.open();
+    let a = v.start_sign_up(SERVER);
+    let b = v.start_sign_up(SERVER);
+    let id = v.device_id(&a.account).unwrap();
+    assert_ne!(id, v.device_id(&b.account).unwrap(), "two accounts on one device can't be linked by it");
+    v.confirm_sign_up(&a.account).unwrap();
+    assert_eq!(v.device_id(&a.account).unwrap(), id, "the id sent at sign-up is the one kept");
+    assert_eq!(d.open().device_id(&a.account).unwrap(), id);
+    assert!(matches!(v.device_id("acct_nobody"), Err(VaultError::UnknownAccount)));
+}
+
+/// A record from before device ids (version 1) opens, and gets an id that
+/// is kept from then on.
+#[test]
+fn a_record_from_before_device_ids_gets_one_that_stays() {
+    use runer_crypto::primitives::{aes_gcm_open_box, aes_gcm_seal_box};
+    let d = Device::default();
+    let (v, acct, _, list) = signed_up(&d);
+    let old = v.device_id(&acct).unwrap();
+
+    let name = format!("acct/{acct}");
+    let cache_key = d.keychain.get("cache-key").unwrap().unwrap();
+    let mut store = d.store.clone();
+    let p = aes_gcm_open_box(&cache_key, &store.get(&name).unwrap().unwrap(), name.as_bytes()).unwrap();
+    assert_eq!(p[0], 2);
+    let v1 = [&[1u8][..], &p[1..106], &p[122..]].concat();
+    store.put(&name, &aes_gcm_seal_box(&cache_key, &v1, name.as_bytes(), None).unwrap()).unwrap();
+
+    let after = d.open();
+    let id = after.device_id(&acct).unwrap();
+    assert_ne!(id, old);
+    assert_eq!(after.accounts(), v.accounts(), "nothing else changed");
+    assert_eq!(after.list_state(&acct, &list).unwrap(), v.list_state(&acct, &list).unwrap());
+    assert_eq!(d.open().device_id(&acct).unwrap(), id);
+}

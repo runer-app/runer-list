@@ -112,6 +112,18 @@ for (const [engine, name] of ['chromium', 'webkit'].entries()) {
       await join.close();
     });
 
+    test(`${name} at ${width}: the new-device notice fits, and its button and Dismiss work`, async () => {
+      const page = await open(engine, width, '?device');
+      const notice = page.getByRole('alert').filter({ hasText: 'A new device signed in' });
+      await notice.waitFor();
+      await assertNoSideways(page, 'the new-device notice');
+      await page.getByRole('button', { name: 'Change account key' }).click();
+      await page.getByRole('heading', { name: 'Settings' }).waitFor();
+      await page.getByRole('button', { name: 'Dismiss' }).click();
+      await notice.waitFor({ state: 'detached' });
+      await page.close();
+    });
+
     test(`${name} at ${width}: Settings has two columns on a wide window and one on a narrow one`, async () => {
       const page = await open(engine, width);
       await page.locator('.settings-tab').click();

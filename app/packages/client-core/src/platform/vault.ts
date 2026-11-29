@@ -185,6 +185,8 @@ export interface Vault {
   signOut(account: AccountHandle): Promise<void>;
   /** Settings → show account key. The one path that hands key material to the UI. */
   showWords(account: AccountHandle): Promise<string[]>;
+  /** The random id this install sends at every login for the account, so the server tells a restart from a new device (E2EE §3.4). Not a credential. */
+  deviceId(account: AccountHandle): Promise<Uint8Array>;
   /** The account's settings as the server keeps them (`settings_sealed`): only our identity opens them. Works during sign-up. `json` is ours; the vault doesn't read it. */
   sealAccountSettings(account: AccountHandle, json: string): Promise<Uint8Array>;
   /** Rejects for a blob that isn't ours or was changed. */

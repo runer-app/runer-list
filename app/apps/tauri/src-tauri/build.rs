@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "vault_confirm_sign_up",
     "vault_sign_out",
     "vault_show_words",
+    "vault_device_id",
     "vault_seal_account_settings",
     "vault_open_account_settings",
     "vault_sign_server_message",

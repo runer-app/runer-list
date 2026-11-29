@@ -465,6 +465,16 @@ export class ClientCore {
     return this.account.notices;
   }
 
+  /** When each new device signed in to this account, until `dismissNewDevices` (E2EE §9.1). Not this device. */
+  get newDevices(): Readable<Date[]> {
+    return this.account.newDevices;
+  }
+
+  /** The user saw the new-device notice; it doesn't come back on this device. */
+  dismissNewDevices(): Promise<void> {
+    return this.account.dismissNewDevices();
+  }
+
   private async openInvite(link: string): Promise<JoinableInvite> {
     const parsed = parseInviteLink(link);
     if (parsed === null) throw new InviteError('bad-link');

@@ -68,6 +68,7 @@ All configuration comes from environment variables.
 | `SIGNUP_BURST_PER_IP` | no | `20` | Sign-ups one IP can make at once before the hourly rate applies |
 | `CHALLENGES_PER_IP_PER_MINUTE` | no | `120` | Login challenges per client IP |
 | `INVITE_READS_PER_IP_PER_MINUTE` | no | `30` | Unauthenticated invite package reads per client IP |
+| `NEW_DEVICE_NOTICE_GRACE_DAYS` | no | `14` | Days after the update that brought device ids (its migration) in which a new device makes no new-device notice, 0–365. Every existing device signs in with an id for the first time then. 0 turns the window off. |
 
 **Why the per-IP limits are loose.** Many people share one public IP: offices, schools, mobile carriers (carrier-grade NAT), VPNs and iCloud Private Relay. A tight per-IP cap locks out real users and barely slows an attacker who rotates IPs anyway. The per-IP caps are only flood guards; the **proof-of-work** is what makes every account cost something, whoever creates it. If sign-up abuse shows up, raise `SIGNUP_POW_BITS` first. Every sign-up logs one `signup` line and every refused one a `signup rate-limited` line, so a flood is visible as a spike. The server logs the limits it runs with at startup.
 

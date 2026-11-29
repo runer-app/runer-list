@@ -28,6 +28,11 @@ type Client struct {
 	BundleGen int
 	InboxID   string
 
+	// DeviceID is sent at every login, like an install's (E2EE §3.4):
+	// random per Client, copied to another Client to play a restart, nil
+	// to send none like an older app.
+	DeviceID []byte
+
 	// powBits is the signup difficulty the last challenge advertised.
 	powBits int
 
@@ -54,7 +59,24 @@ func New(baseURL, origin string, id *Identity) (*Client, error) {
 		Identity: id,
 		http:     &http.Client{Jar: jar},
 		ip:       fmt.Sprintf("198.18.%d.%d", rand.IntN(256), rand.IntN(256)),
+		DeviceID: randomDeviceID(),
 	}, nil
+}
+
+func randomDeviceID() []byte {
+	id := make([]byte, auth.DeviceIDSize)
+	for i := range id {
+		id[i] = byte(rand.IntN(256))
+	}
+	return id
+}
+
+// withDevice adds the client's device id to a login body.
+func (c *Client) withDevice(body map[string]string) map[string]string {
+	if c.DeviceID != nil {
+		body["device_id"] = b64(c.DeviceID)
+	}
+	return body
 }
 
 // APIError is returned for any non-2xx response.
@@ -170,11 +192,11 @@ func (c *Client) SignLogin(nonce []byte) []byte {
 // e.g. replaying an already-consumed nonce.
 func (c *Client) RawLogin(ctx context.Context, nonce, sig []byte) error {
 	var out loginResponse
-	err := c.do(ctx, http.MethodPost, "/v1/auth/login", map[string]string{
+	err := c.do(ctx, http.MethodPost, "/v1/auth/login", c.withDevice(map[string]string{
 		"auth_pub": b64(c.Identity.AuthPub),
 		"nonce":    b64(nonce),
 		"sig":      b64(sig),
-	}, &out)
+	}), &out)
 	if err == nil {
 		c.setLogin(out)
 	}
@@ -245,7 +267,7 @@ func (c *Client) SignupWithInbox(ctx context.Context, bundle, inboxRaw, inboxSig
 	}
 
 	var out loginResponse
-	if err := c.do(ctx, http.MethodPost, "/v1/auth/login", body, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/auth/login", c.withDevice(body), &out); err != nil {
 		return err
 	}
 	c.setLogin(out)
@@ -261,11 +283,11 @@ func (c *Client) Login(ctx context.Context) error {
 	sig := ed25519.Sign(c.Identity.AuthPriv, auth.LoginMessage(c.BaseURL, nonce))
 
 	var out loginResponse
-	if err := c.do(ctx, http.MethodPost, "/v1/auth/login", map[string]string{
+	if err := c.do(ctx, http.MethodPost, "/v1/auth/login", c.withDevice(map[string]string{
 		"auth_pub": b64(c.Identity.AuthPub),
 		"nonce":    b64(nonce),
 		"sig":      b64(sig),
-	}, &out); err != nil {
+	}), &out); err != nil {
 		return err
 	}
 	c.setLogin(out)
@@ -284,6 +306,14 @@ type AccountView struct {
 	InboxID          string  `json:"inbox_id"`
 	SettingsSealed   *string `json:"settings_sealed"`
 	SettingsGen      int     `json:"settings_gen"`
+	NewDevices       []struct {
+		FirstSeen string `json:"first_seen"`
+	} `json:"new_devices"`
+}
+
+// SeenDevices marks this device's new-device notices up to until as seen.
+func (c *Client) SeenDevices(ctx context.Context, until string) error {
+	return c.do(ctx, http.MethodPost, "/v1/account/devices/seen", map[string]string{"until": until}, nil)
 }
 
 func (c *Client) GetAccount(ctx context.Context) (AccountView, error) {

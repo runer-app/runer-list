@@ -220,8 +220,8 @@ describe('sharing', () => {
     const platform = createMemoryPlatform({ transport: server.transport() });
     const { core: phone, accountKeyWords } = await ClientCore.signUp(platform, SERVER, ' Anna ', OPTS);
     running.push(phone);
-    // The server holds the name sealed, in the settings, and beside it only the account's public key.
-    expect(Object.keys(((await platform.transport.request('GET', '/v1/account')).body as { data: object }).data).sort()).toEqual(['identity_sign_pub', 'inbox_id', 'settings_gen', 'settings_sealed']);
+    // The server holds the name sealed, in the settings, and beside it only the account's public key (and when other devices signed in).
+    expect(Object.keys(((await platform.transport.request('GET', '/v1/account')).body as { data: object }).data).sort()).toEqual(['identity_sign_pub', 'inbox_id', 'new_devices', 'settings_gen', 'settings_sealed']);
     const other = createMemoryPlatform({ transport: server.transport() });
     const laptop = (await ClientCore.signIn(other, SERVER, accountKeyWords, OPTS))!;
     expect(value(laptop.name)).toBe('Anna');

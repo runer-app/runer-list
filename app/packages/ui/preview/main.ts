@@ -180,6 +180,9 @@ const core = {
   warnings: new Writable([]),
   // `?member=<name>` names Anna, for the layout test; she has just joined.
   notices: new Writable(params.has('member') ? [{ kind: 'joined', list: 'trip', member: anna.signPub }] : []),
+  // `?device` shows the new-device notice, for the layout test.
+  newDevices: new Writable<Date[]>(params.has('device') ? [new Date()] : []),
+  dismissNewDevices: async () => core.newDevices.set([]),
   name: new Writable('You'),
   setName: async (n: string) => core.name.set(n.trim()),
   settings: new Writable<{ reminderTitles: boolean; clock?: '12h' | '24h' }>({ reminderTitles: true }),

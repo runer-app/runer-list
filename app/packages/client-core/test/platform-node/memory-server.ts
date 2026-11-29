@@ -38,6 +38,8 @@ interface MemoryAccount {
   inbox: string;
   settingsSealed: string | null;
   settingsGen: number;
+  /** By `device_id`: when each was first seen, and how far it has seen the others' notices (ISO times). */
+  devices: Map<string, { firstSeen: string; seenUntil: string }>;
 }
 
 /** A link invite: its package, until its `join` consumes it. */
@@ -52,6 +54,7 @@ interface Invite {
 /** Who a transport is signed in as. */
 interface Session {
   account?: MemoryAccount | undefined;
+  device?: string;
 }
 
 interface EntryFields {
@@ -133,6 +136,8 @@ export class MemoryServer {
   /** By invite id. */
   readonly invites = new Map<string, Invite>();
   private seq = 0;
+  /** The last device's first-seen time, so no two are the same. */
+  private lastSeen = 0;
   /** Every frame clients sent, for tests that look at the wire. */
   readonly received: Frame[] = [];
   /** Set to make every request and socket fail, as if offline. */
@@ -187,11 +192,17 @@ export class MemoryServer {
       }
       if (body.inbox_entry !== undefined) {
         const inbox = this.create(body.inbox_entry, body.inbox_sig!);
-        const account = { authPub: body.auth_pub!, signPub: body.identity_sign_pub!, bundle: { identity_bundle: body.identity_bundle!, bundle_gen: 1 }, inbox, settingsSealed: null, settingsGen: 0 };
+        const account = { authPub: body.auth_pub!, signPub: body.identity_sign_pub!, bundle: { identity_bundle: body.identity_bundle!, bundle_gen: 1 }, inbox, settingsSealed: null, settingsGen: 0, devices: new Map() };
         this.accounts.set(account.authPub, account);
       }
       session.account = this.accounts.get(body.auth_pub!);
       if (session.account === undefined) return fail(401, 'invalid_credentials');
+      // E2EE §3.4: no id is a new device every time.
+      session.device = body.device_id ?? b64(randomBytes(16));
+      if (!session.account.devices.has(session.device)) {
+        const at = new Date((this.lastSeen = Math.max(Date.now(), this.lastSeen + 1))).toISOString();
+        session.account.devices.set(session.device, { firstSeen: at, seenUntil: at });
+      }
       this.sessions.add(session);
       return ok({ bundle_gen: session.account.bundle.bundle_gen, inbox_id: session.account.inbox });
     }
@@ -205,7 +216,17 @@ export class MemoryServer {
     if (me === undefined) return fail(401, 'unauthenticated');
     if (route === 'POST /v1/auth/logout') return ok({});
     if (route === 'GET /v1/account') {
-      return ok({ identity_sign_pub: me.signPub, inbox_id: me.inbox, settings_sealed: me.settingsSealed, settings_gen: me.settingsGen });
+      const mine = me.devices.get(session.device!)!;
+      const new_devices = [...me.devices]
+        .filter(([id, d]) => id !== session.device && d.firstSeen > mine.seenUntil)
+        .map(([, d]) => ({ first_seen: d.firstSeen }))
+        .sort((a, b) => a.first_seen.localeCompare(b.first_seen));
+      return ok({ identity_sign_pub: me.signPub, inbox_id: me.inbox, settings_sealed: me.settingsSealed, settings_gen: me.settingsGen, new_devices });
+    }
+    if (route === 'POST /v1/account/devices/seen') {
+      const mine = me.devices.get(session.device!)!;
+      if (body.until! > mine.seenUntil) mine.seenUntil = body.until!;
+      return ok({ seen: true });
     }
     if (route === 'PUT /v1/account/settings') {
       if (!body.settings_sealed || body.settings_gen === undefined) return fail(400, 'bad_request');

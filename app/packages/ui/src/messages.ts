@@ -270,6 +270,9 @@ const en = {
   'notice.left': '{name} left {list}',
   'notice.lost-access': 'You no longer have access to {list}',
   'notice.dismiss': 'Dismiss',
+  'notice.new-device': 'A new device signed in on {date}.',
+  'notice.new-device-help': 'Not you? Change your account key.',
+  'notice.change-key': 'Change account key',
 
   'update.ready': 'A new version is ready.',
   'update.restart': 'Restart to update',
