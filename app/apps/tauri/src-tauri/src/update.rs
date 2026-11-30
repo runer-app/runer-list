@@ -41,9 +41,13 @@ fn failure(e: &tauri_plugin_updater::Error) -> &'static str {
     }
 }
 
-/// How long a running app waits between update checks.
+/// How long a running app waits between update checks, in wall-clock time.
 #[cfg(desktop)]
 const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// How often the wait looks at the wall clock: a timer stops while the computer sleeps, the wall clock doesn't.
+#[cfg(desktop)]
+const TICK: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// Managed only in builds with an update feed.
 #[derive(Default)]
@@ -91,7 +95,11 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                     eprintln!("update: {e}");
                 }
             }
-            tokio::time::sleep(CHECK_EVERY).await;
+            // A clock set back makes `elapsed` fail: check then rather than wait for it to catch up.
+            let last = std::time::SystemTime::now();
+            while last.elapsed().is_ok_and(|e| e < CHECK_EVERY) {
+                tokio::time::sleep(TICK).await;
+            }
         }
     });
     Ok(())
