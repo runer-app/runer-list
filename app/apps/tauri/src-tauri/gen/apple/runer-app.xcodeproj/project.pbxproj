@@ -20,6 +20,7 @@
 		EE2FA7C4A6417C425307EFAD /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DF3379CACC7CF17D57D4F214 /* UIKit.framework */; };
 		FB4EA8B5D191154483E22D53 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CAFFC44D25E09F2F78550C52 /* CoreGraphics.framework */; };
 		FB68DB4CBE82AD56ABDE554A /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 889216807084CDC2D98149F2 /* main.mm */; };
+		1C0A1C0A1C0A1C0A1C0A1C0B /* Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +49,7 @@
 		F079E3D1292158DA2481A962 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		F31E0AB0F24516C4B6A71B62 /* runer-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "runer-app_iOS.entitlements"; sourceTree = "<group>"; };
 		F88A4ABF75EF84E25D6D495E /* device.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = device.rs; sourceTree = "<group>"; };
+		1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = Icon.icon; path = ../../icons/Icon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,6 +134,7 @@
 			children = (
 				F079E3D1292158DA2481A962 /* assets */,
 				1B17E3D273026945B2CB3CF4 /* Assets.xcassets */,
+				1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */,
 				02C874CB3BFEAE56BFCF4CF3 /* LaunchScreen.storyboard */,
 				1FEFA7866D1C2F50778ACECB /* runer-app_iOS */,
 				8E1C39B599DE5AF0D2A585FE /* Externals */,
@@ -223,6 +226,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BF9041A5E5433A137B091E82 /* Assets.xcassets in Resources */,
+				1C0A1C0A1C0A1C0A1C0A1C0B /* Icon.icon in Resources */,
 				5E37A36CC66F08D27CE12F5D /* LaunchScreen.storyboard in Resources */,
 				5F3CA51E24F0E3E5364E936C /* assets in Resources */,
 			);
@@ -271,7 +275,7 @@
 			buildSettings = {
 				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ARCHS = arm64;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
 				CODE_SIGN_ENTITLEMENTS = "runer-app_iOS/runer-app_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "GA2VD8932H";
@@ -433,7 +437,7 @@
 			buildSettings = {
 				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ARCHS = arm64;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
 				CODE_SIGN_ENTITLEMENTS = "runer-app_iOS/runer-app_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "GA2VD8932H";
