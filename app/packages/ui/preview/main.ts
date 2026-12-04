@@ -25,9 +25,10 @@ import { App, startAppearance, type Shell } from '../src/index.js';
 import '../src/theme.css';
 
 const params = new URLSearchParams(location.search);
-const key = (n: number) => new Uint8Array(32).fill(n);
-const me: PublicIdentity = { signPub: key(0xa7), agreePub: key(1) };
-const anna: PublicIdentity = { signPub: key(0x3f), agreePub: key(2) };
+const key = (n: number, length = 32) => new Uint8Array(length).fill(n);
+// Agreement keys are X-Wing public keys, 1216 bytes.
+const me: PublicIdentity = { signPub: key(0xa7), agreePub: key(1, 1216) };
+const anna: PublicIdentity = { signPub: key(0x3f), agreePub: key(2, 1216) };
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const ME = b64(me.signPub);
 const ANNA = b64(anna.signPub);

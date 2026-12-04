@@ -3,8 +3,8 @@
 
 use crate::labels;
 use crate::primitives::{
-    AgreementKeyPair, CryptoError, GCM_NONCE, KEY_LEN, Result, SigningKeyPair, aes_gcm_open_box, aes_gcm_seal_box,
-    check_safe, fixed, hkdf32, random_bytes,
+    AGREE_PRIVATE_LEN, AgreementKeyPair, CryptoError, GCM_NONCE, KEY_LEN, Result, SigningKeyPair, aes_gcm_open_box,
+    aes_gcm_seal_box, check_safe, fixed, hkdf32, random_bytes,
 };
 use zeroize::Zeroizing;
 
@@ -81,6 +81,7 @@ impl ServerMessage {
 }
 
 /// The long-lived identity: random at signup, never derived from the Account Key.
+/// `sign` is Ed25519; `agree` is X-Wing, the key list keys are wrapped to.
 pub struct Identity {
     pub sign: SigningKeyPair,
     pub agree: AgreementKeyPair,
@@ -96,7 +97,9 @@ impl Identity {
     }
 }
 
-const BUNDLE_VERSION: u8 = 1;
+/// `0x02`: the agreement key is an X-Wing seed. Format `0x01` (an X25519
+/// key) is not read.
+const BUNDLE_VERSION: u8 = 2;
 
 /// AD = `auth_pub ‖ uint64be(bundle_gen)` (E2EE §3.3).
 fn bundle_ad(auth_pub: &[u8], bundle_gen: u64) -> Result<Vec<u8>> {
@@ -104,7 +107,7 @@ fn bundle_ad(auth_pub: &[u8], bundle_gen: u64) -> Result<Vec<u8>> {
     Ok([&fixed::<KEY_LEN>("auth_pub", auth_pub)?[..], &bundle_gen.to_be_bytes()].concat())
 }
 
-/// Identity Bundle: `nonce ‖ AES-GCM(wrap, 0x01 ‖ sign_seed ‖ agree_private)`.
+/// Identity Bundle: `nonce ‖ AES-GCM(wrap, 0x02 ‖ sign_seed ‖ xwing_seed)`.
 /// `nonce` is for vectors only.
 pub fn seal_identity_bundle(
     wrap_key: &[u8],
@@ -120,15 +123,15 @@ pub fn seal_identity_bundle(
 
 pub fn open_identity_bundle(wrap_key: &[u8], auth_pub: &[u8], bundle_gen: u64, bundle: &[u8]) -> Result<Identity> {
     let p = aes_gcm_open_box(wrap_key, bundle, &bundle_ad(auth_pub, bundle_gen)?)?;
-    if p.len() != 1 + 2 * KEY_LEN || p[0] != BUNDLE_VERSION {
+    if p.len() != 1 + KEY_LEN + AGREE_PRIVATE_LEN || p[0] != BUNDLE_VERSION {
         return Err(CryptoError::new("unknown identity bundle format"));
     }
     Identity::from_secrets(&p[1..1 + KEY_LEN], &p[1 + KEY_LEN..])
 }
 
 /// The key for something the account keeps on the server for itself (its
-/// settings): it follows the identity, not the Account Key, so a
-/// change of account key leaves it readable.
+/// settings): HKDF of the X-Wing seed. It follows the identity, not the
+/// Account Key, so a change of account key leaves it readable.
 fn own_key(identity: &Identity, label: &str) -> Zeroizing<[u8; 32]> {
     hkdf32(&identity.agree.private_key()[..], label.as_bytes())
 }
@@ -138,7 +141,7 @@ fn own_ad(identity: &Identity, label: &str) -> Vec<u8> {
     [&labels::labelled(label)[..], &identity.sign.public_key()].concat()
 }
 
-/// `nonce ‖ AES-GCM(HKDF(identity_agree_private, label), UTF-8 text)`.
+/// `nonce ‖ AES-GCM(HKDF(xwing_seed, label), UTF-8 text)`.
 fn seal_own(identity: &Identity, label: &str, text: &str, nonce: Option<&[u8; GCM_NONCE]>) -> Result<Vec<u8>> {
     aes_gcm_seal_box(&own_key(identity, label)[..], text.as_bytes(), &own_ad(identity, label), nonce)
 }
@@ -149,7 +152,7 @@ fn open_own(identity: &Identity, label: &str, sealed: &[u8], not_utf8: &'static 
 }
 
 /// The account's settings as the server keeps them (`settings_sealed`):
-/// `nonce ‖ AES-GCM(HKDF(identity_agree_private, "…/account-settings"), UTF-8 JSON)`,
+/// `nonce ‖ AES-GCM(HKDF(xwing_seed, "…/account-settings"), UTF-8 JSON)`,
 /// AD = `"…/account-settings" ‖ 0x00 ‖ identity_sign_pub`. What the JSON holds is the caller's business. `nonce` is for tests only.
 pub fn seal_account_settings(identity: &Identity, json: &str, nonce: Option<&[u8; GCM_NONCE]>) -> Result<Vec<u8>> {
     seal_own(identity, labels::ACCOUNT_SETTINGS, json, nonce)

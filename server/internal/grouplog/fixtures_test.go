@@ -102,3 +102,34 @@ func TestLinkInviteFixturesFailForTheRightReason(t *testing.T) {
 		})
 	}
 }
+
+// TestKeyAndEnvelopeFixturesFailForTheRightReason pins that each fixture
+// with a wrongly shaped agreement key or envelope is refused for that field,
+// not for an unrelated rule.
+func TestKeyAndEnvelopeFixturesFailForTheRightReason(t *testing.T) {
+	want := map[string]string{
+		"create_agree_x25519_size": "author_agree: want 1216 bytes",
+		"add_agree_x25519_size":    "subject_agree: want 1216 bytes",
+		"add_agree_not_xwing":      "subject_agree: not an X-Wing public key",
+		"envelope_x25519_size":     "envelope ciphertext: want 1168 bytes",
+		"envelope_one_byte_long":   "envelope ciphertext: want 1168 bytes",
+	}
+	for name, wantMsg := range want {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(fixturesDir(t), name+".json"))
+			require.NoError(t, err)
+			var f fixture
+			require.NoError(t, json.Unmarshal(data, &f))
+			for i, fe := range f.Entries[:len(f.Entries)-1] {
+				entry, err := Parse(fe.Raw, fe.Sig)
+				require.NoErrorf(t, err, "setup entry %d", i)
+				_, err = Validate(State{}, entry)
+				require.NoError(t, err)
+			}
+			last := f.Entries[len(f.Entries)-1]
+			_, err = Parse(last.Raw, last.Sig)
+			require.ErrorIs(t, err, ErrMalformed)
+			require.ErrorContains(t, err, wantMsg)
+		})
+	}
+}

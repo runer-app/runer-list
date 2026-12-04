@@ -3,16 +3,17 @@
 use crate::encoding::decode_hex_lower;
 use crate::labels;
 use crate::primitives::{
-    CryptoError, GCM_NONCE, KEY_LEN, Result, aes_gcm_open, aes_gcm_seal, check_safe, fixed, hkdf32, random_bytes,
-    require_len,
+    AGREE_PUB_LEN, AgreementKeyPair, CryptoError, GCM_NONCE, GCM_TAG, KEY_LEN, Result, aes_gcm_open, aes_gcm_seal,
+    check_safe, fixed, hkdf32, random_bytes, require_len,
 };
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::XWing;
 use hpke::{Deserializable as _, OpModeR, OpModeS, Serializable as _};
 use zeroize::Zeroizing;
 
-type Kem = X25519HkdfSha256;
+/// The envelope KEM: X-Wing, HPKE KEM id 0x647a (E2EE §10).
+pub type Kem = XWing;
 
 /// A list key `K_e`: 32 random bytes, only ever used as HKDF input.
 pub fn generate_list_key() -> Zeroizing<[u8; KEY_LEN]> {
@@ -58,8 +59,10 @@ pub fn open_key_chain(new_key: &[u8], key_chain: &[u8]) -> Result<Zeroizing<[u8;
 /// envelope is still bound to the list, because it is part of those bytes.
 pub const GENESIS_LIST_ID: [u8; 32] = [0; 32];
 
-/// Size of the KEM output (`enc`) at the front of `hpke_ciphertext`.
-const HPKE_ENC: usize = 32;
+/// Size of the KEM output (`enc`, an X-Wing ciphertext) at the front of `hpke_ciphertext`.
+pub const HPKE_ENC: usize = 1120;
+/// Every envelope's size: `enc(1120) ‖ AES-256-GCM(K_e)(32 + 16)`.
+pub const ENVELOPE_LEN: usize = HPKE_ENC + KEY_LEN + GCM_TAG;
 
 /// `"…/env" ‖ 0x00 ‖ list_id(32) ‖ uint64be(epoch) ‖ recipient identity_sign_pub(32)`.
 pub fn envelope_info(list_id: &[u8], epoch: u64, recipient_sign_pub: &[u8]) -> Result<Vec<u8>> {
@@ -72,15 +75,15 @@ pub fn envelope_info(list_id: &[u8], epoch: u64, recipient_sign_pub: &[u8]) -> R
 pub struct EnvelopeTarget<'a> {
     /// The member's `identity_sign_pub`: the envelope's `recipient` field.
     pub sign_pub: &'a [u8],
-    /// The member's `identity_agree_pub`, as recorded in the verified log.
+    /// The member's `identity_agree_pub` (X-Wing), as recorded in the verified log.
     pub agree_pub: &'a [u8],
 }
 
-/// Wraps `list_key` for one member: HPKE base mode, empty AAD, and
-/// `hpke_ciphertext = enc(32) ‖ ciphertext ‖ tag` (80 bytes).
+/// Wraps `list_key` for one member: HPKE base mode with X-Wing, empty AAD,
+/// and `hpke_ciphertext = enc(1120) ‖ ciphertext ‖ tag` (1168 bytes).
 pub fn seal_envelope(list_id: &[u8], epoch: u64, to: &EnvelopeTarget<'_>, list_key: &[u8]) -> Result<Vec<u8>> {
     require_len("list key", list_key, KEY_LEN)?;
-    require_len("recipient agree key", to.agree_pub, KEY_LEN)?;
+    require_len("recipient agree key", to.agree_pub, AGREE_PUB_LEN)?;
     let pk = <Kem as hpke::Kem>::PublicKey::from_bytes(to.agree_pub)
         .map_err(|_| CryptoError::new("bad recipient agree key"))?;
     let info = envelope_info(list_id, epoch, to.sign_pub)?;
@@ -94,19 +97,17 @@ pub fn open_envelope(
     list_id: &[u8],
     epoch: u64,
     my_sign_pub: &[u8],
-    my_agree_private: &[u8],
+    me: &AgreementKeyPair,
     hpke_ciphertext: &[u8],
 ) -> Result<Zeroizing<[u8; KEY_LEN]>> {
-    if hpke_ciphertext.len() <= HPKE_ENC {
-        return Err(CryptoError::new("envelope too short"));
-    }
+    require_len("envelope", hpke_ciphertext, ENVELOPE_LEN)?;
     let info = envelope_info(list_id, epoch, my_sign_pub)?;
     let cannot = || CryptoError::new("cannot open envelope");
-    let sk = <Kem as hpke::Kem>::PrivateKey::from_bytes(my_agree_private).map_err(|_| cannot())?;
+    let sk = me.hpke_private();
     let (enc, ct) = hpke_ciphertext.split_at(HPKE_ENC);
     let enc = <Kem as hpke::Kem>::EncappedKey::from_bytes(enc).map_err(|_| cannot())?;
     let key = Zeroizing::new(
-        hpke::single_shot_open::<AesGcm256, HkdfSha256, Kem>(&OpModeR::Base, &sk, &enc, &info, ct, &[])
+        hpke::single_shot_open::<AesGcm256, HkdfSha256, Kem>(&OpModeR::Base, sk, &enc, &info, ct, &[])
             .map_err(|_| cannot())?,
     );
     Ok(Zeroizing::new(fixed("enveloped list key", &key)?))

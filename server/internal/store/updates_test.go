@@ -35,7 +35,7 @@ func seedAccount(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (id, sig
 	signPub = randBytes(t, 32)
 	var uuid [16]byte
 	err := pool.QueryRow(ctx, `INSERT INTO accounts (auth_pub, identity_sign_pub, identity_agree_pub, identity_bundle)
-		VALUES ($1, $2, $3, $4) RETURNING id`, randBytes(t, 32), signPub, randBytes(t, 32), []byte("bundle")).Scan(&uuid)
+		VALUES ($1, $2, $3, $4) RETURNING id`, randBytes(t, 32), signPub, randBytes(t, 1216), []byte("bundle")).Scan(&uuid)
 	require.NoError(t, err)
 	return uuid[:], signPub
 }

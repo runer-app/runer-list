@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -427,6 +428,7 @@ func TestChallengeLimitKeysOnRealIP(t *testing.T) {
 		req.RemoteAddr = peer + ":40000"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", testOrigin)
+		req.Header.Set(server.ProtocolHeader, strconv.Itoa(server.ProtocolLevel))
 		if xff != "" {
 			req.Header.Set("X-Forwarded-For", xff)
 		}

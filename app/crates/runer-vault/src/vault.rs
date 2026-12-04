@@ -3,7 +3,6 @@ use crate::log::{
     newer_entry_author, parse_entry, validate_entry,
 };
 use crate::storage::{Keychain, MemoryKeychain, MemoryStore, StorageError, Store};
-use runer_crypto::SigningKeyPair;
 use runer_crypto::account::{
     AccountKey, Identity, ServerMessage, account_key_to_words, derive_auth_key, derive_wrap_key, generate_account_key,
     open_account_settings, open_identity_bundle, seal_account_settings, seal_identity_bundle, words_to_account_key,
@@ -16,6 +15,7 @@ use runer_crypto::list_keys::{
     EnvelopeTarget, GENESIS_LIST_ID, generate_list_key, list_id_bytes, open_envelope, open_key_chain, seal_envelope,
 };
 use runer_crypto::primitives::{KEY_LEN, SIG_LEN, aes_gcm_open_box, aes_gcm_seal_box, random_bytes, sha256};
+use runer_crypto::{AgreePub, SigningKeyPair};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -86,7 +86,8 @@ impl From<LogError> for VaultError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicId {
     pub sign_pub: Key,
-    pub agree_pub: Key,
+    /// X-Wing.
+    pub agree_pub: AgreePub,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +185,7 @@ struct VerifiedLog {
     /// Everyone who was a member at some point during each epoch: who may author content under it.
     writers: HashMap<u64, BTreeSet<Key>>,
     /// Everyone this log ever admitted, with the agreement key it admitted them with (E2EE §6.3).
-    contacts: BTreeMap<Key, Key>,
+    contacts: BTreeMap<Key, AgreePub>,
     /// See `ListState::rotation_due`.
     rotation_due: Option<RotationDue>,
 }
@@ -200,9 +201,12 @@ impl VerifiedLog {
             let my_pub = me.sign.public_key();
             let list_id = if e.seq == 0 { &GENESIS_LIST_ID } else { &self.state.list_id };
             // An envelope that doesn't open leaves us without that key: content under it won't open either.
-            if let Some(key) = e.envelopes.iter().find(|env| env.recipient == my_pub).and_then(|env| {
-                open_envelope(list_id, e.epoch, &my_pub, &me.agree.private_key()[..], &env.hpke_ciphertext).ok()
-            }) {
+            if let Some(key) = e
+                .envelopes
+                .iter()
+                .find(|env| env.recipient == my_pub)
+                .and_then(|env| open_envelope(list_id, e.epoch, &my_pub, &me.agree, &env.hpke_ciphertext).ok())
+            {
                 self.keys.insert(e.epoch, key);
             }
         }
@@ -351,8 +355,9 @@ struct Record<'a> {
     device_id: &'a DeviceId,
 }
 
-/// 2 added the device id; a version 1 record gets one when it is opened.
-const RECORD_VERSION: u8 = 2;
+/// 3: the agreement key is an X-Wing seed. Records of versions 1 and 2 hold an
+/// X25519 key and aren't read: such an account is gone from this device.
+const RECORD_VERSION: u8 = 3;
 const CACHE_KEY: &str = "cache-key";
 
 fn record_name(account: &str) -> String {
@@ -382,8 +387,7 @@ fn key_name(account: &str, list: &str, epoch: u64) -> String {
     format!("key/{account}/{list}/{epoch:016}")
 }
 
-/// `version ‖ sign_seed(32) ‖ agree_private(32) ‖ uint64be(bundle_gen) ‖ has_inbox ‖ inbox(32) ‖ device_id(16) ‖ server`.
-/// Version 1 had no `device_id`.
+/// `version ‖ sign_seed(32) ‖ xwing_seed(32) ‖ uint64be(bundle_gen) ‖ has_inbox ‖ inbox(32) ‖ device_id(16) ‖ server`.
 fn encode_record(r: &Record<'_>) -> Zeroizing<Vec<u8>> {
     let mut out = Zeroizing::new(Vec::with_capacity(1 + 2 * KEY_LEN + 8 + 1 + 32 + 16 + r.server.len()));
     out.push(RECORD_VERSION);
@@ -403,28 +407,23 @@ struct Decoded {
     identity: Identity,
     bundle_gen: u64,
     inbox: Option<String>,
-    /// `None` in a version 1 record.
-    device_id: Option<DeviceId>,
+    device_id: DeviceId,
     server: String,
 }
 
-/// The record, of either version; `None` if it isn't one.
+/// The record; `None` if it isn't one of this version.
 fn decode_record(p: &[u8]) -> Option<Decoded> {
     const DEVICE: usize = 1 + 2 * KEY_LEN + 8 + 1 + 32;
-    let server = match p.first()? {
-        1 => DEVICE,
-        2 => DEVICE + 16,
-        _ => return None,
-    };
-    if p.len() < server {
+    const SERVER: usize = DEVICE + 16;
+    if *p.first()? != RECORD_VERSION || p.len() < SERVER {
         return None;
     }
     Some(Decoded {
         identity: Identity::from_secrets(&p[1..33], &p[33..65]).ok()?,
         bundle_gen: u64::from_be_bytes(p[65..73].try_into().ok()?),
         inbox: (p[73] == 1).then(|| encode_hex(&p[74..106])),
-        device_id: (server > DEVICE).then(|| p[DEVICE..server].try_into().expect("16 bytes")),
-        server: String::from_utf8(p[server..].to_vec()).ok()?,
+        device_id: p[DEVICE..SERVER].try_into().expect("16 bytes"),
+        server: String::from_utf8(p[SERVER..].to_vec()).ok()?,
     })
 }
 
@@ -498,23 +497,7 @@ impl Vault {
         acct.bundle_gen = d.bundle_gen;
         acct.inbox = d.inbox;
         acct.saved = true;
-        match d.device_id {
-            Some(id) => acct.device_id = id,
-            // From before device ids: the fresh one is kept from now on.
-            None => put_record(
-                &mut *self.store,
-                &self.cache_key,
-                handle,
-                &Record {
-                    server: &acct.server,
-                    key: &acct.key,
-                    identity: &d.identity,
-                    bundle_gen: acct.bundle_gen,
-                    inbox: acct.inbox.as_deref(),
-                    device_id: &acct.device_id,
-                },
-            )?,
-        }
+        acct.device_id = d.device_id;
         acct.identity = Some(d.identity);
         Ok(Some(acct))
     }
@@ -1015,7 +998,10 @@ impl Rejected {
     }
 }
 
-/// The result of checking a batch against a list's verified log.
+/// The result of checking a batch against a list's verified log. Returned
+/// once per batch and taken apart at once, so a large `Fork` (the members'
+/// 1216-byte agreement keys) costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 enum Verified {
     /// An entry differs from ours at a seq we have verified; the list's state as it was.
     Fork(ListState),

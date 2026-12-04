@@ -2,11 +2,11 @@
 //! exactly one rule.
 #![allow(dead_code)]
 
-use runer_crypto::SigningKeyPair;
 use runer_crypto::encoding::{encode_base64url, encode_hex};
 use runer_crypto::invite::{PublicIdentity, derive_invite_sign_key, generate_invite_secret, sign_join_proof};
-use runer_crypto::list_keys::list_id_bytes;
-use runer_crypto::primitives::{random_bytes, sha256};
+use runer_crypto::list_keys::{ENVELOPE_LEN, list_id_bytes};
+use runer_crypto::primitives::sha256;
+use runer_crypto::{AgreePub, AgreementKeyPair, SigningKeyPair};
 use runer_vault::log::{SignedEntry, WireEntry, WireEnvelope, encode_wire_entry};
 use std::path::PathBuf;
 
@@ -29,13 +29,13 @@ pub fn std_base64(s: &str) -> Vec<u8> {
     out
 }
 
-/// A test identity: an Ed25519 key and an X25519 public key (random bytes;
-/// the log never uses it as a key).
+/// A test identity: an Ed25519 key and an X-Wing public key (the log checks
+/// it is well-formed but never wraps to it here).
 #[derive(Clone, Copy)]
 pub struct Id {
     seed: [u8; 32],
     pub public: [u8; 32],
-    pub agree: [u8; 32],
+    pub agree: AgreePub,
 }
 
 impl Id {
@@ -49,7 +49,7 @@ impl Id {
     }
 
     fn from_key(k: &SigningKeyPair) -> Self {
-        Self { seed: *k.seed(), public: k.public_key(), agree: random_bytes() }
+        Self { seed: *k.seed(), public: k.public_key(), agree: AgreementKeyPair::generate().public_key() }
     }
 
     pub fn key(&self) -> SigningKeyPair {
@@ -72,7 +72,8 @@ pub fn sign_entry(author: &Id, w: WireEntry) -> SignedEntry {
 }
 
 pub fn envelope(to: &Id) -> WireEnvelope {
-    WireEnvelope { recipient: to.b64(), hpke_ciphertext: b(&[1, 2, 3]) }
+    // The log checks an envelope's size, never its content.
+    WireEnvelope { recipient: to.b64(), hpke_ciphertext: b(&[1; ENVELOPE_LEN]) }
 }
 
 /// No field overrides.

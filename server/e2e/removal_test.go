@@ -16,9 +16,9 @@ import (
 // member, i.e. every current member except subject).
 func removeFromGroup(t *testing.T, ctx context.Context, owner *testclient.Client, g testclient.GroupView, subject *testclient.Client, otherRemaining ...*testclient.Client) testclient.GroupView {
 	t.Helper()
-	envelopes := []testclient.GroupEnvelope{{Recipient: b64pub(owner), HPKECiphertext: "Y3Q"}}
+	envelopes := []testclient.GroupEnvelope{{Recipient: b64pub(owner), HPKECiphertext: testclient.Ciphertext}}
 	for _, m := range otherRemaining {
-		envelopes = append(envelopes, testclient.GroupEnvelope{Recipient: b64pub(m), HPKECiphertext: "Y3Q"})
+		envelopes = append(envelopes, testclient.GroupEnvelope{Recipient: b64pub(m), HPKECiphertext: testclient.Ciphertext})
 	}
 	entry := testclient.GroupEntry{
 		V: 1, Group: g.ID, Seq: g.HeadSeq + 1, Prev: g.HeadHash, Type: "remove",
@@ -94,7 +94,7 @@ func TestLeaveThenNextMemberRotates(t *testing.T) {
 	rotate := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "rotate",
 		Author: b64pub(alice), Epoch: ws.Epoch + 1,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}},
 		KeyChain:  "a2V5Y2hhaW4",
 		Ts:        time.Now().UnixMilli(),
 	}

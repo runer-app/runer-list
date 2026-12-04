@@ -11,10 +11,10 @@ import (
 // has them. They move only when the HTTP or WebSocket API breaks.
 const (
 	// ProtocolLevel is the level this server speaks, sent on every response.
-	ProtocolLevel = 1
+	ProtocolLevel = 2
 	// MinProtocolLevel is the lowest level a client may send on /v1. A
 	// request without the header is level 0: an app from before levels.
-	MinProtocolLevel = 0
+	MinProtocolLevel = 2
 )
 
 // ProtocolHeader carries the level both ways.

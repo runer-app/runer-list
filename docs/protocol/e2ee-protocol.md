@@ -21,6 +21,8 @@
 | Thief of an **unlocked, logged-in** device | Act as that user until they respond (§9) | Continue after account key change + session revocation |
 | Phished account key | Take over that user until key change | Affect other users' keys |
 
+**Quantum computers.** List keys are wrapped with X-Wing, a hybrid of ML-KEM-768 and X25519 (§5), so ciphertext recorded today stays closed to a future quantum computer. Signatures are Ed25519 by choice; what that leaves open is in §10.2.
+
 **Client distribution is part of the trusted base.** The client is a **signed Tauri app** (desktop, and mobile via Tauri 2). The server never delivers executable code, so a compromised server cannot push a key-stealing build. A web client, if ever offered, must be served from a separate static origin and carries the classic caveat: whoever serves the JavaScript can steal keys.
 
 ---
@@ -62,16 +64,16 @@ Account Key (128-bit)
 
 The HKDF input is the 16 raw entropy bytes.
 
-The **Identity key pair** (Ed25519 signing + X25519 agreement) is generated randomly at signup, not derived. Its private halves are stored on the server encrypted under the wrap key: the **Identity Bundle**. Keeping identity separate from the Account Key means the Account Key can change without collaborators noticing (§9.2).
+The **Identity key pair** (Ed25519 signing + X-Wing agreement, §10) is generated randomly at signup, not derived. The X-Wing key is held as its 32-byte seed; its public key is 1216 bytes. Its private halves are stored on the server encrypted under the wrap key: the **Identity Bundle**. Keeping identity separate from the Account Key means the Account Key can change without collaborators noticing (§9.2).
 
 ## 3.3 What the server stores per account
 
 | Field | Why |
 |---|---|
 | `auth_pub` | Verify login challenges. Unique. |
-| `identity_sign_pub`, `identity_agree_pub` | Others look up keys, but always verify them via a log or invite (§6). Unique, so one identity can't be registered twice. |
-| `identity_bundle`, `bundle_gen` | Ciphertext for new devices: `nonce(12) ‖ AES-256-GCM(wrap, 0x01 ‖ sign_seed(32) ‖ agree_private(32), AD = auth_pub ‖ uint64be(bundle_gen))`. The leading `0x01` is the bundle format version. `bundle_gen` increments on every rekey; clients warn if the server serves a lower one. |
-| `settings_sealed` (nullable), `settings_gen` | The account's settings, the same on every device. Opaque to the server: `nonce(12) ‖ AES-256-GCM(HKDF(identity_agree_private, "runer/v1/account-settings"), UTF-8 JSON, AD = "runer/v1/account-settings" ‖ 0x00 ‖ identity_sign_pub)`. The JSON is a client concern: an object with a format version `v`, and unknown fields from a newer client are kept, never dropped. The optional account name lives in this JSON, so the server never sees it; the name collaborators see is the one the client copies into each shared list's encrypted document (and `owner_name` and `enc_display_name` when inviting and joining, §6), any of which may be empty. Empty until first set, replaced with `PUT /account/settings`. `settings_gen` increments on every write, and a write must name the current one: the server can't merge what it can't read, so a device that lost the race refetches, reapplies its change and retries. |
+| `identity_sign_pub`, `identity_agree_pub` | Ed25519 (32 bytes) and X-Wing (1216 bytes, a well-formed key as in §4.2 rule 8). Others look up keys, but always verify them via a log or invite (§6). Unique, so one identity can't be registered twice. |
+| `identity_bundle`, `bundle_gen` | Ciphertext for new devices: `nonce(12) ‖ AES-256-GCM(wrap, 0x02 ‖ sign_seed(32) ‖ xwing_seed(32), AD = auth_pub ‖ uint64be(bundle_gen))`. The leading `0x02` is the bundle format version; format `0x01` held an X25519 key and is not read. `bundle_gen` increments on every rekey; clients warn if the server serves a lower one. |
+| `settings_sealed` (nullable), `settings_gen` | The account's settings, the same on every device. Opaque to the server: `nonce(12) ‖ AES-256-GCM(HKDF(xwing_seed, "runer/v1/account-settings"), UTF-8 JSON, AD = "runer/v1/account-settings" ‖ 0x00 ‖ identity_sign_pub)`. The JSON is a client concern: an object with a format version `v`, and unknown fields from a newer client are kept, never dropped. The optional account name lives in this JSON, so the server never sees it; the name collaborators see is the one the client copies into each shared list's encrypted document (and `owner_name` and `enc_display_name` when inviting and joining, §6), any of which may be empty. Empty until first set, replaced with `PUT /account/settings`. `settings_gen` increments on every write, and a write must name the current one: the server can't merge what it can't read, so a device that lost the race refetches, reapplies its change and retries. |
 | `created_at`, `last_seen_at` | Activity. |
 | Devices: `device_id`, `first_seen_at`, `notify`, `notices_seen_at`, one row per device the account signed in from | Telling a restart from a new device, and the other devices when one is new (§3.4). |
 
@@ -115,9 +117,9 @@ entry = {
   prev: SHA-256(entry n-1 bytes),                 // omitted in genesis
   type: create | add | remove | leave | rotate | invite | uninvite | join,
   author: <identity_sign_pub>,
-  author_agree: <identity_agree_pub>,             // create only
+  author_agree: <identity_agree_pub, X-Wing>,     // create only
   subject: <identity_sign_pub of affected member>,// add/remove/leave/join
-  subject_agree: <identity_agree_pub of subject>, // add and join only
+  subject_agree: <X-Wing identity_agree_pub of subject>, // add and join only
   epoch: e,                                       // key epoch after this entry
   envelopes: [ {recipient, hpke_ciphertext} ],    // §5
   key_chain: AES-GCM(K_chain(e), K_{e-1}),        // only when epoch changes, §5
@@ -152,7 +154,7 @@ This removes every way two parsers could read different values from one signatur
 5. Every other type keeps the epoch. `add` carries an envelope of the current key for the new member.
 6. `leave`: the author must be the subject. The owner can neither leave nor be removed; they delete the list instead.
 7. `ts` is within 24 hours of the previous entry's `ts`, or later. It is informational, never used for authorization, except as the clock the invite rules (9, 11) compare `expires` with.
-8. **Shape.** `create` carries `author_agree` and no `group`; no other type carries `author_agree`. `add` and `join` carry `subject_agree`; no other type does. `invite`, `uninvite` and `join` carry `invite` and no envelopes or `key_chain`; no other type carries `invite`. Only `invite` carries `expires`. `join` carries `subject` equal to `author`, and `invite_proof`; `invite` and `uninvite` carry no `subject`. `invite_proof` appears on `add` and `join` only. `create` may carry one envelope, `K_0` for its author, and no other; a genesis without one stays valid. The entry is canonically encoded (§4.1).
+8. **Shape.** `create` carries `author_agree` and no `group`; no other type carries `author_agree`. `add` and `join` carry `subject_agree`; no other type does. `invite`, `uninvite` and `join` carry `invite` and no envelopes or `key_chain`; no other type carries `invite`. Only `invite` carries `expires`. `join` carries `subject` equal to `author`, and `invite_proof`; `invite` and `uninvite` carry no `subject`. `invite_proof` appears on `add` and `join` only. `create` may carry one envelope, `K_0` for its author, and no other; a genesis without one stays valid. `author_agree` and `subject_agree` are well-formed X-Wing public keys: 1216 bytes, whose ML-KEM-768 half passes FIPS 203's encapsulation key check (§7.2 there: every coefficient below q); the X25519 half may be any 32 bytes. Every envelope's `hpke_ciphertext` is exactly 1168 bytes (§5). The entry is canonically encoded (§4.1).
 9. `invite` opens a link invite: its key has never been used in this list before, and `ts < expires ≤ ts + 7 days`.
 10. `uninvite` closes an open invite.
 11. `join` admits its author: they are not a member, the cited invite is open, `ts ≤ expires`, and `invite_proof` verifies under the invite key (§6.1). The invite closes.
@@ -189,7 +191,7 @@ The server can't make the first case without a member's signing key. It could wi
 # 5. Keys
 
 ```text
-Identity X25519 (per user)
+Identity X-Wing key (per user)
    │  HPKE envelope, inside a signed log entry
    ▼
 List key K_e (per list, per epoch)
@@ -197,7 +199,7 @@ List key K_e (per list, per epoch)
                                             encrypts the list document: name, blocks, snapshots
 ```
 
-- **Envelopes:** HPKE (RFC 9180) base mode, `DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM`, `info = "runer/v1/env" ‖ 0x00 ‖ list_id(32 raw bytes) ‖ uint64be(epoch) ‖ recipient(32)`, where `recipient` is the member's `identity_sign_pub` (the envelope's `recipient` field). AAD is empty and the plaintext is `K_e`. `hpke_ciphertext = enc(32) ‖ ciphertext ‖ tag` (80 bytes). They live inside signed entries, so the author's signature authenticates them. The key the envelope is encrypted to is the member's `*_agree` key **as recorded in the verified log**. In a `create` entry, `list_id` in the info is 32 zero bytes: the list id is the hash of that entry, and the envelope is bound to the list by being part of it.
+- **Envelopes:** HPKE (RFC 9180) base mode with KEM X-Wing (`MLKEM768-X25519`, KEM id `0x647a`), KDF HKDF-SHA256 and AEAD AES-256-GCM (§10), `info = "runer/v1/env" ‖ 0x00 ‖ list_id(32 raw bytes) ‖ uint64be(epoch) ‖ recipient(32)`, where `recipient` is the member's `identity_sign_pub` (the envelope's `recipient` field). AAD is empty and the plaintext is `K_e`. `hpke_ciphertext = enc(1120) ‖ ciphertext ‖ tag` (1168 bytes; any other length is malformed, §4.2 rule 8). They live inside signed entries, so the author's signature authenticates them. The key the envelope is encrypted to is the member's `*_agree` key **as recorded in the verified log**. In a `create` entry, `list_id` in the info is 32 zero bytes: the list id is the hash of that entry, and the envelope is bound to the list by being part of it.
 - **Epochs:** a new random 32-byte `K_{e+1}` on every removal or leave (via the next `rotate`). `key_chain` lets anyone holding `K_{e+1}` decrypt `K_e`, back to `K_0`, so a new member needs one envelope to read the whole history.
 - **Key separation:** `K_e` is only ever HKDF input. `K_chain(e) = HKDF(K_e, info = "runer/v1/chain")`, used once with an all-zero nonce and empty AD: `key_chain = ciphertext ‖ tag` (48 bytes). The document key is `HKDF(K_e, info = "runer/v1/list")`; there is one document per list and `K_e` is already per list, so no salt is needed.
 - **List names are inside the encrypted document.** The server sees only opaque ids.
@@ -225,7 +227,7 @@ There are three ways onto a list:
 `package = nonce(12) ‖ AES-256-GCM(enc, P, AD = "runer/v1/invite-package" ‖ 0x00 ‖ id)`, where `P` is canonical JSON (§4.1 rules), keys in this order:
 
 ```text
-{"v":1,"list":<hex list id>,"log_head":<b64url>,"owner":<b64url sign pub>,"owner_agree":<b64url agree pub>,
+{"v":1,"list":<hex list id>,"log_head":<b64url>,"owner":<b64url sign pub>,"owner_agree":<b64url X-Wing agree pub>,
  "name":<string>,"owner_name":<string>,"epoch":<int>,"list_key":<b64url K_e>}
 ```
 
@@ -259,7 +261,7 @@ Exact bytes:
 
 - **Invite key:** `seed = HKDF(s, info = "runer/v1/invite-sign")`, 32 bytes, used as an Ed25519 private key seed; `invite_pub` is its public key. Every holder of `s` derives the same pair.
 - **`invite` entry:** `invite = base64url(invite_pub)`, `expires` in Unix milliseconds with `ts < expires ≤ ts + 7 days` (rule 9). The owner appends it before storing the package; the package's `expires_at` must not be later than `expires`, or the server refuses it.
-- **Join message:** `"runer/v1/join" ‖ 0x00 ‖ list_id(32 raw bytes) ‖ identity_sign_pub(32) ‖ identity_agree_pub(32)` of the joiner. `invite_proof` is the 64-byte Ed25519 signature over it by the invite key. Every member can check it, because `invite_pub` is in the owner-signed `invite` entry.
+- **Join message:** `"runer/v1/join" ‖ 0x00 ‖ list_id(32 raw bytes) ‖ identity_sign_pub(32) ‖ identity_agree_pub(1216)` of the joiner. `invite_proof` is the 64-byte Ed25519 signature over it by the invite key. Every member can check it, because `invite_pub` is in the owner-signed `invite` entry.
 - **`join` entry:** `author = subject =` the joiner's `identity_sign_pub`, `subject_agree`, `invite`, `invite_proof`, epoch unchanged, no envelope: the joiner already has `K_e` from the package, and `key_chain` gives them the history.
 - On `409` (the head moved) the joiner refetches the invite log and retries; if the invite closed meanwhile, the server answers `410 invite_not_usable`.
 
@@ -318,7 +320,7 @@ append signed `add Bob` + envelope(K_e), invite_proof = the MAC
 Exact bytes (vectors in `protocol/vectors/invite.json`):
 
 - The display name in the join request is `nonce(12) ‖ AES-256-GCM(enc, UTF-8 name, AD = "runer/v1/invite-join" ‖ 0x00 ‖ id)`. Its AD differs from the package's so one ciphertext can't pass for the other.
-- The MAC (later the `add` entry's `invite_proof`) is `HMAC-SHA-256(mac, id ‖ joiner identity_sign_pub ‖ joiner identity_agree_pub)`, all raw bytes.
+- The MAC (later the `add` entry's `invite_proof`) is `HMAC-SHA-256(mac, id(16) ‖ joiner identity_sign_pub(32) ‖ joiner identity_agree_pub(1216))`, all raw bytes.
 
 Residual risk: **whoever opens the link first can ask to join**, but the owner decides, and "invite already used" is a visible alarm.
 
@@ -328,7 +330,7 @@ No link is needed. The owner already holds the other person's keys from another 
 
 ## 6.4 Safety code
 
-A 30-digit fingerprint of one identity: `h = SHA-256("runer/v1/safety" ‖ 0x00 ‖ identity_sign_pub ‖ identity_agree_pub)`; each of the first six 5-byte chunks of `h`, read as `uint40be mod 100000`, gives a group of five digits. There is one code per identity, not a combined one: only the joiner's keys need checking (the owner's arrive in the package, authenticated by `s`). For a link invite it is an optional check after joining, shown on both sides' member lists; for an approve-first invite the owner's dialog shows it before approving.
+A 30-digit fingerprint of one identity, over both its public keys, Ed25519 and X-Wing: `h = SHA-256("runer/v1/safety" ‖ 0x00 ‖ identity_sign_pub(32) ‖ identity_agree_pub(1216))`; each of the first six 5-byte chunks of `h`, read as `uint40be mod 100000`, gives a group of five digits. There is one code per identity, not a combined one: only the joiner's keys need checking (the owner's arrive in the package, authenticated by `s`). For a link invite it is an optional check after joining, shown on both sides' member lists; for an approve-first invite the owner's dialog shows it before approving.
 
 ---
 
@@ -421,12 +423,19 @@ No custom primitives.
 |---|---|
 | KDF | HKDF-SHA-256 |
 | AEAD | AES-256-GCM, 96-bit random nonce |
-| Signatures | Ed25519 (Go `crypto/ed25519` on the server) |
-| Key wrap | HPKE RFC 9180 (X25519 / HKDF-SHA256 / AES-256-GCM) |
+| Signatures | Ed25519 (Go `crypto/ed25519` on the server), by choice (§10.2) |
+| Agreement key | X-Wing: ML-KEM-768 + X25519, a 32-byte seed and a 1216-byte public key |
+| Key wrap | HPKE RFC 9180 base mode, X-Wing (KEM id `0x647a`) / HKDF-SHA256 / AES-256-GCM |
 | Hash | SHA-256 |
 | Key storage | OS keychain via Tauri |
 
 **Signature edge cases.** Client and server must accept exactly the same signatures, and Ed25519 libraries differ on unusual inputs. Conformance means the verdicts of Go's `ed25519.Verify`: cofactorless, accepting small-order keys and non-canonical key encodings, rejecting a non-canonical `R` or `S`. `protocol/vectors/ed25519-edge.json` pins 31 such cases, replayed by both test suites; in `ed25519-dalek` this is plain `verify`, not `verify_strict`. Separately, the server refuses to register a non-canonical or small-order `auth_pub` or `identity_sign_pub`, since anyone can make a signature that verifies under a small-order key.
+
+**X-Wing versions.** X-Wing and its HPKE KEM id are still Internet-Drafts, so the protocol pins them. Upgrading the implementation is a protocol decision, made with new vectors:
+
+- X-Wing as in `draft-connolly-cfrg-xwing-kem-11` (unchanged on the wire since `-06`): key generation from the 32-byte seed, the 1216-byte public key, the 1120-byte ciphertext and the combiner. `protocol/vectors/xwing.json` holds the draft's own test vectors.
+- In HPKE, the KEM `MLKEM768-X25519` with id `0x647a` from `draft-ietf-hpke-pq-05` (the id is requested, not yet assigned). The envelope's `enc` is the X-Wing ciphertext.
+- The official client uses the `hpke` crate 0.14.1 with its `mlkem` feature (RustCrypto `x-wing` 0.1 and `ml-kem` 0.3). The server never decrypts; its vector check opens the envelopes with Go's `crypto/hpke` and recomputes the draft's vectors from Go's ML-KEM, X25519 and SHA-3.
 
 Any code that reproduces the vectors (`protocol/vectors`) byte for byte is conformant. The official client's implementation is described in [app.md §8](../app.md#8-the-vault-and-the-crypto).
 
@@ -439,6 +448,12 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 - **Other labelled inputs** (HPKE info, safety code, invite ADs, the join message): `label ‖ 0x00 ‖ fields`, with fixed-width raw fields (keys, hashes, list ids as 32 raw bytes) and integers as `uint64be`. Only a variable-length field gets a length prefix: the login URL's `uint16be` (§3.4).
 - **AES-256-GCM** values with a random nonce are stored as `nonce(12) ‖ ciphertext ‖ tag`; where the nonce travels separately (§7) or is fixed (`key_chain`), just `ciphertext ‖ tag`.
 - **Vectors** use lowercase hex for all bytes.
+
+## 10.2 Post-quantum
+
+**What is protected.** Every list key is wrapped only with X-Wing (§5), and every agreement key in a log is an X-Wing key, so envelopes recorded today, by a database thief or the server itself, stay closed to a future quantum computer. X-Wing holds as long as either half does: ML-KEM-768 against a quantum computer, X25519 should ML-KEM-768 turn out weaker than believed. Content, the key chain, the Identity Bundle and invite packages use AES-256-GCM and HKDF-SHA-256 with 256-bit keys, which Grover's algorithm doesn't bring within reach. The Account Key has 128 bits of entropy (§3.1); a quantum search over it is still about 2^64 sequential steps.
+
+**Signatures are Ed25519, by choice.** Post-quantum signatures would make every signed log entry and content update much larger, and a quantum computer that forges signatures can't read anything stored before it exists. The residual risk, stated plainly: **if Ed25519 becomes forgeable, membership and authorship authenticity fail.** Whoever can forge signatures can forge log entries in a member's name, so a malicious server could add itself to a list, receive the next list key and read what is written after that; it could also forge edits and logins. Content written before that point stays protected by X-Wing. The entry version field `v` (§4.5) stays, so a later version can move log entries and content to another signature scheme.
 
 ---
 

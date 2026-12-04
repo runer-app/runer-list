@@ -5,6 +5,7 @@
 
 use super::{Account, Key, PublicId, Vault, VaultError, VerifiedLog, key_name, now_ms, public_id, sign, storage};
 use crate::log::{LogState, MAX_INVITE_LIFETIME_MS, Role, SignedEntry, WireEntry, WireEnvelope};
+use runer_crypto::AgreePub;
 use runer_crypto::account::Identity;
 use runer_crypto::encoding::{encode_base64url, encode_hex};
 use runer_crypto::invite::{
@@ -57,8 +58,8 @@ fn crypto(e: runer_crypto::CryptoError) -> VaultError {
     VaultError::InvalidArgument(e.to_string())
 }
 
-fn key_arg(b: &[u8], what: &str) -> Result<Key, VaultError> {
-    b.try_into().map_err(|_| VaultError::InvalidArgument(format!("{what} must be {KEY_LEN} bytes")))
+fn key_arg<const N: usize>(b: &[u8], what: &str) -> Result<[u8; N], VaultError> {
+    b.try_into().map_err(|_| VaultError::InvalidArgument(format!("{what} must be {N} bytes")))
 }
 
 /// The next entry's common fields, by `id`, at the current epoch.
@@ -76,7 +77,7 @@ fn next(s: &LogState, id: &Identity, kind: &str) -> WireEntry {
     }
 }
 
-fn envelope(s: &LogState, epoch: u64, to: (&Key, &Key), key: &[u8]) -> Result<WireEnvelope, VaultError> {
+fn envelope(s: &LogState, epoch: u64, to: (&Key, &AgreePub), key: &[u8]) -> Result<WireEnvelope, VaultError> {
     let target = EnvelopeTarget { sign_pub: to.0, agree_pub: to.1 };
     Ok(WireEnvelope {
         recipient: encode_base64url(to.0),
@@ -181,7 +182,7 @@ impl Vault {
         let acct = self.account(account)?;
         let me = acct.identity()?.sign.public_key();
         // By sign key: sorted, each once.
-        let all: BTreeMap<&Key, &Key> = acct.lists.values().flat_map(|l| &l.contacts).collect();
+        let all: BTreeMap<&Key, &AgreePub> = acct.lists.values().flat_map(|l| &l.contacts).collect();
         Ok(all
             .into_iter()
             .filter(|(sign_pub, _)| **sign_pub != me)

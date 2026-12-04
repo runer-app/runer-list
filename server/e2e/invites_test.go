@@ -171,7 +171,7 @@ func TestOnlyOwnerCanCreateInviteOrApprove(t *testing.T) {
 	addBob := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: 1, Prev: ws.HeadHash, Type: "add",
 		Author: b64pub(alice), Subject: b64pub(bob), SubjectAgree: bob.AgreePub(), Epoch: 0,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext}},
 		Ts:        time.Now().UnixMilli(),
 	}
 	ws, err := alice.AppendLog(ctx, ws.ID, addBob)
@@ -198,7 +198,7 @@ func TestOnlyOwnerCanCreateInviteOrApprove(t *testing.T) {
 	badApprove := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "add",
 		Author: b64pub(bob), Subject: pending[0].IdentitySignPub, SubjectAgree: pending[0].IdentityAgreePub, Epoch: ws.Epoch,
-		Envelopes:   []testclient.GroupEnvelope{{Recipient: pending[0].IdentitySignPub, HPKECiphertext: "Y3Q"}},
+		Envelopes:   []testclient.GroupEnvelope{{Recipient: pending[0].IdentitySignPub, HPKECiphertext: testclient.Ciphertext}},
 		InviteProof: pending[0].MAC,
 		Ts:          time.Now().UnixMilli(),
 	}

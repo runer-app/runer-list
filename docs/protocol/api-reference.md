@@ -21,6 +21,7 @@ An integer that goes up only when the HTTP or WebSocket API breaks, never for an
 - Below the server's minimum, every `/v1` request (the upgrade too) gets `426` `client_too_old`. The app must update; it stops and says so.
 - The server sends `Runer-Protocol: <level>` on every response, `/healthz` included. A client that speaks a higher level than the server advertises says the server needs an update and stops. A server without the header is from before levels and speaks level 1.
 - The client sends only the level: no app version or platform.
+- Level 2 made identity agreement keys X-Wing keys ([E2EE §10](./e2ee-protocol.md#10-primitives-and-libraries)). The server accepts no lower level: an app from before it can't read or make the new keys.
 
 ## Endpoints
 
@@ -38,6 +39,8 @@ An integer that goes up only when the HTTP or WebSocket API breaks, never for an
 | `POST` | `/v1/auth/challenge` | | `{auth_pub}` → `{nonce, pow_bits}` |
 | `POST` | `/v1/auth/login` | | `{auth_pub, nonce, sig, [device_id], [identity_sign_pub, identity_agree_pub, identity_bundle, identity_sig, pow_nonce, inbox_entry, inbox_sig]}` → `{account_id, bundle_gen, session_id, inbox_id}` |
 | `POST` | `/v1/auth/logout` | 🔒 | → `{revoked}` |
+
+**Sign-up keys.** `identity_sign_pub` is an Ed25519 public key (32 bytes) and `identity_agree_pub` an X-Wing public key (1216 bytes), both base64url. A key of the wrong length, or an X-Wing key that isn't well-formed ([E2EE §4.2](./e2ee-protocol.md#42-validity-rules-identical-in-the-client-and-the-server) rule 8), is refused like a bad signature (`401`), and no account is made.
 
 **Sign-up Inbox.** A sign-up also sends `inbox_entry` and `inbox_sig` (base64url): the signed `create` of the account's Inbox, checked as `POST /v1/groups` checks one, with `author` = `identity_sign_pub` and `author_agree` = `identity_agree_pub`. The account and its Inbox are created together; missing or invalid → `400 bad_request` and no account. `inbox_id` is in every login response (`null` only for accounts older than the Inbox).
 

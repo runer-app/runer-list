@@ -11,7 +11,8 @@ Run your own server. Quickest is the released Docker image with a PostgreSQL dat
 - **One instance or several.** Instances behind a load balancer share their state through PostgreSQL: no sticky sessions, no Redis. A few limits count per instance ([Shape of a deployment](#shape-of-a-deployment)).
 - **PostgreSQL 16 or newer (tested on 18), reached directly or through a pooler in session mode.** A pooler in transaction mode (e.g. PgBouncer with `pool_mode = transaction`) can't carry `LISTEN`, which live updates need, even on one instance ([Shape of a deployment](#shape-of-a-deployment)).
 - **You run the backups.** Everything worth keeping is in PostgreSQL ([Backups](#backups)).
-- **You own the TLS and proxy setup**, including `TRUSTED_PROXIES` ([Configuration](#configuration)).
+- **You own the TLS and proxy setup**, including `TRUSTED_PROXIES` ([Configuration](#configuration)). Use TLS 1.3 with the hybrid post-quantum key exchange ([TLS](#tls)).
+- **A database from a server before X-Wing agreement keys can't be used.** The server refuses to start on it and changes nothing ([Databases from older servers](#databases-from-older-servers)).
 
 ## Quick start with Docker
 
@@ -35,6 +36,14 @@ One container, one PostgreSQL database. There's no Redis, no object storage and 
 ```text
 client ──HTTPS/WSS──► reverse proxy (TLS) ──► server:8080 ──► PostgreSQL
 ```
+
+### TLS
+
+The server speaks plain HTTP; the proxy terminates TLS. Content is end-to-end encrypted either way, but TLS protects the session cookie, logins and metadata. Serve **TLS 1.3 with the hybrid post-quantum key exchange `X25519MLKEM768`** (RFC 10024) preferred, and classical X25519 as the fallback. The app offers `X25519MLKEM768` first and falls back to classical groups against a proxy without it, so it connects either way.
+
+- **Caddy and Traefik** offer `X25519MLKEM768` by default in releases built with Go 1.24 or newer.
+- **nginx** needs OpenSSL 3.5 or newer: `ssl_protocols TLSv1.3;` (or `TLSv1.2 TLSv1.3`) and `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`.
+- **Check it** with OpenSSL 3.5 or newer: `openssl s_client -connect api.example.com:443 -groups X25519MLKEM768` should report `X25519MLKEM768` as the negotiated group.
 
 **Several instances.** Run as many containers as you like against the same database, behind a load balancer that spreads both HTTP requests and WebSockets in any way (round robin is fine; sticky sessions are not needed). Give every instance the same configuration, in particular the same `PUBLIC_URL`: the load balancer's. Instances started together, as in a rolling deploy, take turns migrating.
 
@@ -129,6 +138,12 @@ Each purge logs one `retention purge complete` line with the count. Deleted data
 | Log entry `ts` | at most 5 minutes in the future |
 
 The WebSocket's limits are in [Sync §6](protocol/sync-protocol.md#6-limits).
+
+## Databases from older servers
+
+Identity agreement keys are X-Wing keys ([E2EE §10](protocol/e2ee-protocol.md#10-primitives-and-libraries)). A database written by a server from before them holds X25519 keys and list keys wrapped to them, which this server can't use. On such a database the server **refuses to start**: it logs that the database holds data from an older server version, changes nothing and deletes nothing. Start it with a new, empty database. Everyone then signs up again in the app and recreates their lists; the app no longer opens the old accounts either.
+
+Delete the old database and **its backups** when you no longer need them: they hold list keys wrapped only with X25519.
 
 ## Backups
 

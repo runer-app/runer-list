@@ -309,9 +309,10 @@ func invitesByKey(invites []store.LogInvite) map[string]InviteState {
 	return out
 }
 
-// maxBlobBytes bounds each opaque blob in an entry. An HPKE envelope
-// or a key_chain is under 100 bytes, an invite MAC 32. Server-side only,
-// like maxFutureSkew: it bounds storage, it isn't a replay rule.
+// maxBlobBytes bounds the other opaque blobs in an entry: a key_chain is
+// 48 bytes, an invite MAC 32 (envelopes have an exact size, checked by
+// Parse). Server-side only, like maxFutureSkew: it bounds storage, it isn't
+// a replay rule.
 const maxBlobBytes = 1024
 
 // checkSizes bounds what one entry can store: no more envelopes than
@@ -319,9 +320,6 @@ const maxBlobBytes = 1024
 func checkSizes(entry Entry, next State) error {
 	tooBig := len(entry.Envelopes) > len(next.Members) ||
 		len(entry.KeyChain) > maxBlobBytes || len(entry.InviteProof) > maxBlobBytes
-	for _, env := range entry.Envelopes {
-		tooBig = tooBig || len(env.HPKECiphertext) > maxBlobBytes
-	}
 	if tooBig {
 		return fmt.Errorf("%w: entry exceeds size limits", ErrMalformed)
 	}

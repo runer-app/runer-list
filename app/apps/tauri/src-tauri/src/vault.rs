@@ -490,8 +490,11 @@ pub async fn vault_known_contacts(vault: S<'_>, account: String) -> Result<Vec<P
 
 #[tauri::command]
 pub async fn vault_safety_code(sign_pub: B64, agree_pub: B64) -> Result<Vec<String>> {
-    let key = |b: &[u8]| b.try_into().map_err(|_| Error::new("InvalidArgument", "a public key is 32 bytes"));
-    let id = PublicId { sign_pub: key(&sign_pub.0)?, agree_pub: key(&agree_pub.0)? };
+    let bad = || Error::new("InvalidArgument", "a sign key is 32 bytes and an agree key 1216");
+    let id = PublicId {
+        sign_pub: sign_pub.0[..].try_into().map_err(|_| bad())?,
+        agree_pub: agree_pub.0[..].try_into().map_err(|_| bad())?,
+    };
     Ok(Vault::safety_code(&id)?.to_vec())
 }
 

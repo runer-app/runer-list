@@ -46,7 +46,34 @@ const EXPECTED: &[(&str, Option<C>)] = &[
     ("join_bad_proof.json", Some(C::JoinProof)),        // rule 11
     ("join_proof_for_other_list.json", Some(C::JoinProof)), // rule 11
     ("join_author_not_subject.json", Some(C::Malformed)), // shape, rule 8
+    // Agreement keys and envelopes; the field each fails on is pinned below.
+    ("create_agree_x25519_size.json", Some(C::Malformed)),
+    ("add_agree_x25519_size.json", Some(C::Malformed)),
+    ("add_agree_not_xwing.json", Some(C::Malformed)),
+    ("envelope_x25519_size.json", Some(C::Malformed)),
+    ("envelope_one_byte_long.json", Some(C::Malformed)),
 ];
+
+/// As Go's TestKeyAndEnvelopeFixturesFailForTheRightReason: each fails parsing on its field.
+const EXPECTED_DETAIL: &[(&str, &str)] = &[
+    ("create_agree_x25519_size.json", "author_agree: want 1216 bytes"),
+    ("add_agree_x25519_size.json", "subject_agree: want 1216 bytes"),
+    ("add_agree_not_xwing.json", "subject_agree: not an X-Wing public key"),
+    ("envelope_x25519_size.json", "envelope ciphertext: want 1168 bytes"),
+    ("envelope_one_byte_long.json", "envelope ciphertext: want 1168 bytes"),
+];
+
+#[test]
+fn key_and_envelope_fixtures_fail_on_their_field() {
+    for (file, want) in EXPECTED_DETAIL {
+        let f = load(file);
+        let last = f.entries.last().unwrap();
+        let err = parse_entry(&last.raw, &last.sig).unwrap_err();
+        assert_eq!(err.code, C::Malformed, "{file}");
+        let detail = err.detail.clone().unwrap_or_default();
+        assert!(detail.contains(want), "{file}: {detail}");
+    }
+}
 
 struct Fixture {
     valid: bool,

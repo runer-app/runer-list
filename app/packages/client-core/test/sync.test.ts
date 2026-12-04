@@ -335,7 +335,8 @@ describe('protocol level', () => {
   test('a server that refuses this level stops sync and asks for an app update', async () => {
     fresh();
     const { sync } = await signedUp();
-    const tooOld: HttpResponse = { status: 426, headers: {}, body: { error: { code: 'client_too_old' } } };
+    // A newer server whose minimum is above us; like every response, it names its level.
+    const tooOld: HttpResponse = { status: 426, headers: { 'runer-protocol': String(PROTOCOL_LEVEL + 1) }, body: { error: { code: 'client_too_old' } } };
     const refused = answering(() => tooOld);
     const old = await restarted(sync, { request: refused.request, openSocket: () => Promise.reject(new Error('426')) });
     await until('update-app', () => state(old) === 'update-app');

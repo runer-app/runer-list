@@ -182,27 +182,25 @@ fn the_device_id_is_per_account_and_survives_a_restart() {
     assert!(matches!(v.device_id("acct_nobody"), Err(VaultError::UnknownAccount)));
 }
 
-/// A record from before device ids (version 1) opens, and gets an id that
-/// is kept from then on.
+/// A record from before X-Wing (versions 1 and 2, an X25519 key where the
+/// X-Wing seed is now) isn't read: the account is gone from the device, and
+/// its holder signs in again, never with that key taken for an X-Wing seed.
 #[test]
-fn a_record_from_before_device_ids_gets_one_that_stays() {
+fn a_record_from_before_x_wing_is_not_read() {
     use runer_crypto::primitives::{aes_gcm_open_box, aes_gcm_seal_box};
-    let d = Device::default();
-    let (v, acct, _, list) = signed_up(&d);
-    let old = v.device_id(&acct).unwrap();
+    for version in [1u8, 2] {
+        let d = Device::default();
+        let (v, acct, _, _) = signed_up(&d);
+        assert_eq!(v.accounts().len(), 1);
 
-    let name = format!("acct/{acct}");
-    let cache_key = d.keychain.get("cache-key").unwrap().unwrap();
-    let mut store = d.store.clone();
-    let p = aes_gcm_open_box(&cache_key, &store.get(&name).unwrap().unwrap(), name.as_bytes()).unwrap();
-    assert_eq!(p[0], 2);
-    let v1 = [&[1u8][..], &p[1..106], &p[122..]].concat();
-    store.put(&name, &aes_gcm_seal_box(&cache_key, &v1, name.as_bytes(), None).unwrap()).unwrap();
+        let name = format!("acct/{acct}");
+        let cache_key = d.keychain.get("cache-key").unwrap().unwrap();
+        let mut store = d.store.clone();
+        let p = aes_gcm_open_box(&cache_key, &store.get(&name).unwrap().unwrap(), name.as_bytes()).unwrap();
+        assert_eq!(p[0], 3);
+        let old = [&[version][..], &p[1..]].concat();
+        store.put(&name, &aes_gcm_seal_box(&cache_key, &old, name.as_bytes(), None).unwrap()).unwrap();
 
-    let after = d.open();
-    let id = after.device_id(&acct).unwrap();
-    assert_ne!(id, old);
-    assert_eq!(after.accounts(), v.accounts(), "nothing else changed");
-    assert_eq!(after.list_state(&acct, &list).unwrap(), v.list_state(&acct, &list).unwrap());
-    assert_eq!(d.open().device_id(&acct).unwrap(), id);
+        assert!(d.open().accounts().is_empty(), "version {version}");
+    }
 }

@@ -1,8 +1,9 @@
 use super::error::{LogError, LogErrorCode};
 use super::wire::{WireEntry, encode_wire_entry, read_wire};
-use runer_crypto::ed25519_verify;
 use runer_crypto::encoding::decode_base64url_go;
-use runer_crypto::primitives::{KEY_LEN, MAX_SAFE_INTEGER, SIG_LEN, sha256};
+use runer_crypto::list_keys::ENVELOPE_LEN;
+use runer_crypto::primitives::{AGREE_PUB_LEN, KEY_LEN, MAX_SAFE_INTEGER, SIG_LEN, sha256};
+use runer_crypto::{AgreePub, ed25519_verify, is_agree_pub};
 
 pub type Key = [u8; KEY_LEN];
 
@@ -27,9 +28,10 @@ pub struct Entry {
     /// Not narrowed here: an unknown type is a validity failure, not a parse failure (as in Go).
     pub r#type: String,
     pub author: Key,
-    pub author_agree: Option<Key>,
+    /// X-Wing public keys (E2EE §4.1), checked to be well-formed.
+    pub author_agree: Option<AgreePub>,
     pub subject: Option<Key>,
-    pub subject_agree: Option<Key>,
+    pub subject_agree: Option<AgreePub>,
     pub epoch: u64,
     pub envelopes: Vec<Envelope>,
     pub key_chain: Vec<u8>,
@@ -108,6 +110,30 @@ fn decode_opt_key(field: &str, s: &str) -> Result<Option<Key>, LogError> {
     if s.is_empty() { Ok(None) } else { decode_key(field, s).map(Some) }
 }
 
+/// An X-Wing public key: 1216 bytes that pass the key check (`is_agree_pub`), as in Go's `decodeAgree`.
+fn decode_opt_agree(field: &str, s: &str) -> Result<Option<AgreePub>, LogError> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let b = decode_any(field, s)?;
+    if b.len() != AGREE_PUB_LEN {
+        return Err(malformed(format!("{field}: want {AGREE_PUB_LEN} bytes, got {}", b.len())));
+    }
+    if !is_agree_pub(&b) {
+        return Err(malformed(format!("{field}: not an X-Wing public key")));
+    }
+    Ok(Some(b.try_into().expect("length checked")))
+}
+
+/// Every envelope is exactly `ENVELOPE_LEN` bytes (E2EE §5).
+fn decode_envelope(field: &str, s: &str) -> Result<Vec<u8>, LogError> {
+    let b = decode_any(field, s)?;
+    if b.len() != ENVELOPE_LEN {
+        return Err(malformed(format!("{field}: want {ENVELOPE_LEN} bytes, got {}", b.len())));
+    }
+    Ok(b)
+}
+
 fn decode_opt(field: &str, s: &str) -> Result<Vec<u8>, LogError> {
     if s.is_empty() { Ok(Vec::new()) } else { decode_any(field, s) }
 }
@@ -142,9 +168,9 @@ pub fn parse_entry(raw: &[u8], sig: &[u8]) -> Result<Entry, LogError> {
         seq,
         prev: decode_opt("prev", &w.prev)?,
         author,
-        author_agree: decode_opt_key("author_agree", &w.author_agree)?,
+        author_agree: decode_opt_agree("author_agree", &w.author_agree)?,
         subject: decode_opt_key("subject", &w.subject)?,
-        subject_agree: decode_opt_key("subject_agree", &w.subject_agree)?,
+        subject_agree: decode_opt_agree("subject_agree", &w.subject_agree)?,
         epoch,
         envelopes: w
             .envelopes
@@ -152,7 +178,7 @@ pub fn parse_entry(raw: &[u8], sig: &[u8]) -> Result<Entry, LogError> {
             .map(|e| {
                 Ok(Envelope {
                     recipient: decode_key("envelope recipient", &e.recipient)?,
-                    hpke_ciphertext: decode_any("envelope ciphertext", &e.hpke_ciphertext)?,
+                    hpke_ciphertext: decode_envelope("envelope ciphertext", &e.hpke_ciphertext)?,
                 })
             })
             .collect::<Result<_, LogError>>()?,

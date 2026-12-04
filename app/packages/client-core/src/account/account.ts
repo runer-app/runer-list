@@ -52,7 +52,7 @@ export async function retryRateLimited<T>(fn: () => Promise<T>): Promise<T> {
  * transport (API reference: Protocol level), as `protocol/version.json` has
  * it. It moves only when the HTTP or WebSocket API breaks.
  */
-export const PROTOCOL_LEVEL = 1;
+export const PROTOCOL_LEVEL = 2;
 
 /**
  * The server can't serve this app: `client_too_old` (a 426: the app must

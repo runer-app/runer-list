@@ -7,6 +7,7 @@ package httpx
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hpke"
 	"encoding/base64"
 	"net/http"
 
@@ -17,8 +18,34 @@ import (
 
 var validate = validator.New()
 
-// X25519KeySize is the length of a raw X25519 public key.
-const X25519KeySize = 32
+// AgreeKeySize is the length of an identity's agreement key, an X-Wing
+// public key: ML-KEM-768's (1184 bytes) followed by X25519's (32) (E2EE §10).
+const AgreeKeySize = 1216
+
+// IsAgreeKey reports whether b is a well-formed X-Wing public key: the right
+// length, and an ML-KEM-768 half that passes FIPS 203's encapsulation key
+// check. The X25519 half may be any 32 bytes. The clients apply the same
+// rule, so nobody is admitted with a key no one can wrap a list key to. The
+// server never encrypts to it.
+func IsAgreeKey(b []byte) bool {
+	if len(b) != AgreeKeySize {
+		return false
+	}
+	_, err := hpke.MLKEM768X25519().NewPublicKey(b)
+	return err == nil
+}
+
+// DecodeAgreeKey is DecodeKey for an agreement key: it must be IsAgreeKey.
+func DecodeAgreeKey(s string) ([]byte, error) {
+	b, err := DecodeKey(s, AgreeKeySize)
+	if err != nil {
+		return nil, err
+	}
+	if !IsAgreeKey(b) {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, "invalid key")
+	}
+	return b, nil
+}
 
 // JSONData writes the `{"data": ...}` success envelope.
 func JSONData(c *echo.Context, status int, data any) error {

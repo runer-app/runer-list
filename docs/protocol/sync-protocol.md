@@ -22,7 +22,7 @@
 GET wss://host/v1/sync
 Cookie: session=…
 Origin: tauri://localhost   (the server's configured ORIGIN)
-Runer-Protocol: 1           (the client's protocol level, API reference: Protocol level)
+Runer-Protocol: 2           (the client's protocol level, API reference: Protocol level)
 ```
 
 - `426` `client_too_old` below the server's minimum protocol level: the app must update, so don't retry. `401` without a valid session, `403` on an `Origin` mismatch, `503` when the server can't deliver live updates right now: retry with the usual backoff.

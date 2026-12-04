@@ -15,4 +15,4 @@ pub mod list_keys;
 pub mod primitives;
 pub mod safety;
 
-pub use primitives::{AgreementKeyPair, CryptoError, Result, SigningKeyPair, ed25519_verify};
+pub use primitives::{AgreePub, AgreementKeyPair, CryptoError, Result, SigningKeyPair, ed25519_verify, is_agree_pub};

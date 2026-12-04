@@ -25,7 +25,7 @@ func addEntry(l testclient.GroupView, owner, subject *testclient.Client) testcli
 	return testclient.GroupEntry{
 		V: 1, Group: l.ID, Seq: l.HeadSeq + 1, Prev: l.HeadHash, Type: "add",
 		Author: b64pub(owner), Subject: b64pub(subject), SubjectAgree: subject.AgreePub(), Epoch: l.Epoch,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(subject), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(subject), HPKECiphertext: testclient.Ciphertext}},
 		Ts:        time.Now().UnixMilli(),
 	}
 }
@@ -49,7 +49,7 @@ func approveJoinRequest(t *testing.T, ctx context.Context, owner *testclient.Cli
 	add := testclient.GroupEntry{
 		V: 1, Group: l.ID, Seq: l.HeadSeq + 1, Prev: l.HeadHash, Type: "add",
 		Author: b64pub(owner), Subject: jr.IdentitySignPub, SubjectAgree: jr.IdentityAgreePub, Epoch: l.Epoch,
-		Envelopes:   []testclient.GroupEnvelope{{Recipient: jr.IdentitySignPub, HPKECiphertext: "Y3Q"}},
+		Envelopes:   []testclient.GroupEnvelope{{Recipient: jr.IdentitySignPub, HPKECiphertext: testclient.Ciphertext}},
 		InviteProof: base64.RawURLEncoding.EncodeToString(mac),
 		Ts:          time.Now().UnixMilli(),
 	}

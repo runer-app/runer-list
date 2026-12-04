@@ -17,7 +17,9 @@ import (
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/hpke"
+	"crypto/mlkem"
 	"crypto/sha256"
+	"crypto/sha3"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -89,11 +91,45 @@ func labelled(label string, fields ...[]byte) []byte {
 	return out
 }
 
-func x25519Pub(t *testing.T, priv []byte) []byte {
+// xwing is the envelope KEM, X-Wing (MLKEM768-X25519, HPKE KEM id 0x647a).
+var xwing = hpke.MLKEM768X25519()
+
+// xwingKey is the X-Wing key pair whose private key is the 32-byte seed.
+func xwingKey(t *testing.T, seed []byte) hpke.PrivateKey {
 	t.Helper()
-	k, err := ecdh.X25519().NewPrivateKey(priv)
+	require.Equal(t, uint16(0x647a), xwing.ID())
+	k, err := xwing.NewPrivateKey(seed)
 	require.NoError(t, err)
-	return k.PublicKey().Bytes()
+	return k
+}
+
+// xwingDecap is X-Wing decapsulation written out from the draft
+// (draft-connolly-cfrg-xwing-kem, §5) with Go's ML-KEM, X25519 and SHA3,
+// independent of both HPKE libraries: expand the seed with SHAKE256 into
+// ML-KEM's (d, z) and the X25519 key, decapsulate both halves, and combine
+// with SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label).
+func xwingDecap(t *testing.T, seed, ct []byte) []byte {
+	t.Helper()
+	expanded := make([]byte, 96)
+	h := sha3.NewSHAKE256()
+	h.Write(seed)
+	_, _ = h.Read(expanded)
+	dkM, err := mlkem.NewDecapsulationKey768(expanded[:64])
+	require.NoError(t, err)
+	skX, err := ecdh.X25519().NewPrivateKey(expanded[64:96])
+	require.NoError(t, err)
+	ctM, ctX := ct[:1088], ct[1088:]
+	ssM, err := dkM.Decapsulate(ctM)
+	require.NoError(t, err)
+	peer, err := ecdh.X25519().NewPublicKey(ctX)
+	require.NoError(t, err)
+	ssX, err := skX.ECDH(peer)
+	require.NoError(t, err)
+	combined := sha3.New256()
+	for _, part := range [][]byte{ssM, ssX, ctX, skX.PublicKey().Bytes(), []byte(`\.//^\`)} {
+		combined.Write(part)
+	}
+	return combined.Sum(nil)
 }
 
 func TestAccount(t *testing.T) {
@@ -155,9 +191,9 @@ func TestIdentityBundle(t *testing.T) {
 			ad := binary.BigEndian.AppendUint64(bytes.Clone(c.AuthPub), c.BundleGen)
 			require.Equal(t, []byte(c.Nonce), []byte(c.Bundle[:12]))
 			plain := openBox(t, c.WrapKey, c.Bundle, ad)
-			require.Equal(t, append(append([]byte{1}, c.SignSeed...), c.AgreePrivate...), plain)
+			require.Equal(t, append(append([]byte{2}, c.SignSeed...), c.AgreePrivate...), plain)
 			require.Equal(t, []byte(c.SignPub), []byte(ed25519.NewKeyFromSeed(c.SignSeed).Public().(ed25519.PublicKey)))
-			require.Equal(t, []byte(c.AgreePub), x25519Pub(t, c.AgreePrivate))
+			require.Equal(t, []byte(c.AgreePub), xwingKey(t, c.AgreePrivate).PublicKey().Bytes())
 		})
 	}
 }
@@ -178,8 +214,7 @@ func TestListKeys(t *testing.T) {
 			RecipientSignPub      hexBytes `json:"recipient_sign_pub"`
 			RecipientAgreePub     hexBytes `json:"recipient_agree_pub"`
 			RecipientAgreePrivate hexBytes `json:"recipient_agree_private"`
-			EphemeralPrivate      hexBytes `json:"ephemeral_private"`
-			EphemeralPub          hexBytes `json:"ephemeral_pub"`
+			EncapRandomness       hexBytes `json:"encap_randomness"`
 			Info                  hexBytes
 			ListKey               hexBytes `json:"list_key"`
 			HPKECiphertext        hexBytes `json:"hpke_ciphertext"`
@@ -208,17 +243,38 @@ func TestListKeys(t *testing.T) {
 		t.Run("envelope "+e.Name, func(t *testing.T) {
 			info := labelled("env", e.List, binary.BigEndian.AppendUint64(nil, e.Epoch), e.RecipientSignPub)
 			require.Equal(t, []byte(e.Info), info)
-			require.Equal(t, []byte(e.RecipientAgreePub), x25519Pub(t, e.RecipientAgreePrivate))
-			require.Equal(t, []byte(e.EphemeralPub), x25519Pub(t, e.EphemeralPrivate))
-			require.Equal(t, []byte(e.EphemeralPub), []byte(e.HPKECiphertext[:32]), "hpke_ciphertext starts with enc")
-
-			priv, err := ecdh.X25519().NewPrivateKey(e.RecipientAgreePrivate)
-			require.NoError(t, err)
-			k, err := hpke.NewDHKEMPrivateKey(priv)
-			require.NoError(t, err)
+			k := xwingKey(t, e.RecipientAgreePrivate)
+			require.Equal(t, []byte(e.RecipientAgreePub), k.PublicKey().Bytes())
+			require.Len(t, e.EncapRandomness, 64)
+			require.Len(t, e.HPKECiphertext, grouplog.EnvelopeSize)
+			// Opened by Go's HPKE: the envelopes the app's hpke crate sealed are standard X-Wing HPKE.
 			key, err := hpke.Open(k, hpke.HKDFSHA256(), hpke.AES256GCM(), info, e.HPKECiphertext)
 			require.NoError(t, err)
 			require.Equal(t, []byte(e.ListKey), key)
+		})
+	}
+}
+
+// TestXWing checks the X-Wing draft's own test vectors, as the app
+// recorded them, against Go: the public key from the seed by Go's HPKE, and
+// the shared secret by xwingDecap.
+func TestXWing(t *testing.T) {
+	var v struct {
+		Cases []struct {
+			Seed  hexBytes
+			Pk    hexBytes
+			Eseed hexBytes
+			Ct    hexBytes
+			Ss    hexBytes
+		}
+	}
+	load(t, "xwing.json", &v)
+	require.Len(t, v.Cases, 3)
+	for i, c := range v.Cases {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			require.Equal(t, []byte(c.Pk), xwingKey(t, c.Seed).PublicKey().Bytes())
+			require.Len(t, c.Ct, 1120)
+			require.Equal(t, []byte(c.Ss), xwingDecap(t, c.Seed, c.Ct))
 		})
 	}
 }

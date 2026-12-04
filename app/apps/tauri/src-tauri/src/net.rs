@@ -3,6 +3,11 @@
 //! webview never sees it) and sends the one `Origin` the server accepts on
 //! every request and the upgrade, with the protocol level the app speaks.
 //!
+//! TLS is rustls with the aws-lc-rs provider, the same config for HTTP and the
+//! WebSocket (`tls_config`): it offers the hybrid post-quantum key exchange
+//! X25519MLKEM768 first and falls back to classical groups for a server that
+//! doesn't support it.
+//!
 //! The cookie jar is our own, keyed by the server's origin: the server's
 //! session cookie is `Secure` (server/README.md), and a browser-style jar
 //! would never send it to an `http://` server the user chose, such as a
@@ -28,7 +33,7 @@ const APP_ORIGIN: &str = "tauri://localhost";
 
 /// The protocol level this app speaks (API reference: Protocol level), as
 /// `protocol/version.json` has it; client-core's `PROTOCOL_LEVEL` is the same.
-const PROTOCOL_LEVEL: &str = "1";
+const PROTOCOL_LEVEL: &str = "2";
 const PROTOCOL_HEADER: &str = "runer-protocol";
 
 /// The server pings every 30 s (sync protocol §2), so a socket quiet for this long is dead
@@ -39,6 +44,7 @@ type Sockets = Arc<Mutex<HashMap<u32, mpsc::UnboundedSender<Message>>>>;
 
 pub struct Net {
     client: reqwest::Client,
+    tls: Arc<rustls::ClientConfig>,
     jar: Jar,
     sockets: Sockets,
     next: AtomicU32,
@@ -46,9 +52,31 @@ pub struct Net {
 
 impl Net {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder().build().expect("HTTP client");
-        Self { client, jar: Jar::default(), sockets: Arc::default(), next: AtomicU32::new(1) }
+        let tls = tls_config(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() });
+        let client = reqwest::Client::builder().use_preconfigured_tls((*tls).clone()).build().expect("HTTP client");
+        Self { client, tls, jar: Jar::default(), sockets: Arc::default(), next: AtomicU32::new(1) }
     }
+}
+
+/// aws-lc-rs, with the key exchange groups in order of preference: the hybrid
+/// X25519MLKEM768 (RFC 10024) first, then the classical ones. A server that
+/// doesn't offer the hybrid gets a classical handshake.
+pub(crate) fn tls_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::{self, kx_group};
+    rustls::crypto::CryptoProvider {
+        kx_groups: vec![kx_group::X25519MLKEM768, kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+        ..aws_lc_rs::default_provider()
+    }
+}
+
+/// The client config for every connection to a server: TLS 1.3 or 1.2, `roots` to verify the server.
+fn tls_config(roots: rustls::RootCertStore) -> Arc<rustls::ClientConfig> {
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(tls_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("the provider supports TLS 1.3 and 1.2")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Arc::new(config)
 }
 
 /// Cookies by server origin (scheme, host, port), then by name. In memory:
@@ -168,7 +196,8 @@ pub async fn net_socket_open(
     if let Some(c) = net.jar.header(&http) {
         req.headers_mut().insert(COOKIE, c);
     }
-    let (socket, _) = tokio_tungstenite::connect_async(req).await.map_err(network)?;
+    let tls = Some(tokio_tungstenite::Connector::Rustls(net.tls.clone()));
+    let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, tls).await.map_err(network)?;
     let (mut sink, stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
     let id = net.next.fetch_add(1, Ordering::Relaxed);
@@ -251,6 +280,53 @@ mod tests {
     use futures_util::stream;
 
     type Frame = tungstenite::Result<Message>;
+
+    /// One in-memory handshake between `tls_config` and a server with `kx_groups`; the group it agreed on.
+    fn handshake(kx_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>) -> rustls::NamedGroup {
+        use rustls::pki_types::PrivateKeyDer;
+        // A self-signed certificate for `localhost`, made for this test only.
+        let rcgen::CertifiedKey { cert, key_pair } = rcgen::generate_simple_self_signed(["localhost".into()]).unwrap();
+        let cert = cert.der().clone();
+        let key = PrivateKeyDer::Pkcs8(key_pair.serialize_der().into());
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let provider = rustls::crypto::CryptoProvider { kx_groups, ..rustls::crypto::aws_lc_rs::default_provider() };
+        let server = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(server)).unwrap();
+        let mut client = rustls::ClientConnection::new(tls_config(roots), "localhost".try_into().unwrap()).unwrap();
+        while client.is_handshaking() || server.is_handshaking() {
+            let mut buf = Vec::new();
+            client.write_tls(&mut buf).unwrap();
+            server.read_tls(&mut &buf[..]).unwrap();
+            server.process_new_packets().unwrap();
+            buf.clear();
+            server.write_tls(&mut buf).unwrap();
+            client.read_tls(&mut &buf[..]).unwrap();
+            client.process_new_packets().unwrap();
+        }
+        assert_eq!(client.protocol_version(), Some(rustls::ProtocolVersion::TLSv1_3));
+        let group = client.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(server.negotiated_key_exchange_group().unwrap().name(), group);
+        group
+    }
+
+    #[test]
+    fn tls_agrees_on_the_hybrid_with_a_server_that_has_it() {
+        let server = rustls::crypto::aws_lc_rs::default_provider().kx_groups;
+        assert_eq!(handshake(server), rustls::NamedGroup::X25519MLKEM768);
+    }
+
+    #[test]
+    fn tls_falls_back_to_a_classical_group_with_a_server_without_the_hybrid() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        assert_eq!(handshake(vec![kx_group::X25519]), rustls::NamedGroup::X25519);
+        assert_eq!(handshake(vec![kx_group::SECP256R1]), rustls::NamedGroup::secp256r1);
+    }
 
     #[test]
     fn the_protocol_level_is_the_one_in_the_version_file() {

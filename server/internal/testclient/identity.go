@@ -6,11 +6,19 @@
 package testclient
 
 import (
-	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/hpke"
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
+
+	"runer-api/internal/grouplog"
 )
+
+// Ciphertext stands in for an envelope's hpke_ciphertext: the right size
+// (grouplog.EnvelopeSize), base64url. The server checks the size and never
+// opens one.
+var Ciphertext = base64.RawURLEncoding.EncodeToString(make([]byte, grouplog.EnvelopeSize))
 
 // Identity stands in for a client-core account: an auth key pair (normally
 // derived from the 12-word Account Key) and an identity key pair (normally
@@ -25,8 +33,8 @@ type Identity struct {
 	SignPub  ed25519.PublicKey
 	SignPriv ed25519.PrivateKey
 
-	AgreePriv *ecdh.PrivateKey
-	AgreePub  []byte // raw X25519 public key bytes, as sent on the wire
+	AgreePriv hpke.PrivateKey
+	AgreePub  []byte // raw X-Wing public key bytes, as sent on the wire
 }
 
 // NewIdentity generates a fresh identity, as a client would at signup.
@@ -39,7 +47,7 @@ func NewIdentity() (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate identity sign key: %w", err)
 	}
-	agreePriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	agreePriv, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
 		return nil, fmt.Errorf("generate identity agree key: %w", err)
 	}

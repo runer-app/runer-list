@@ -432,8 +432,11 @@ impl Vault {
 
     #[napi]
     pub fn safety_code(&self, sign_pub: Uint8Array, agree_pub: Uint8Array) -> Result<Vec<String>> {
-        let key = |b: &[u8]| b.try_into().map_err(|_| invalid("a public key is 32 bytes"));
-        let id = PublicId { sign_pub: key(&sign_pub)?, agree_pub: key(&agree_pub)? };
+        let bad = || invalid("a sign key is 32 bytes and an agree key 1216");
+        let id = PublicId {
+            sign_pub: sign_pub[..].try_into().map_err(|_| bad())?,
+            agree_pub: agree_pub[..].try_into().map_err(|_| bad())?,
+        };
         Ok(runer_vault::Vault::safety_code(&id).map_err(err)?.to_vec())
     }
 

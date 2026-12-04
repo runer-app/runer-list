@@ -44,7 +44,7 @@ describe('the vault through the Node add-on', () => {
   const files = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort();
 
   it('gives every log fixture its verdict, rejecting at the last entry', async () => {
-    expect(files).toHaveLength(32);
+    expect(files).toHaveLength(37);
     for (const file of files) {
       const [vault, account] = await signedIn();
       const f = load(file);

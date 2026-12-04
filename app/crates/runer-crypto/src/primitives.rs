@@ -151,25 +151,59 @@ impl SigningKeyPair {
     }
 }
 
-/// An X25519 key pair (RFC 7748).
-pub struct AgreementKeyPair(x25519_dalek::StaticSecret);
+/// Size of an X-Wing private key: the 32-byte seed the whole key pair is
+/// expanded from (E2EE §10).
+pub const AGREE_PRIVATE_LEN: usize = 32;
+/// Size of an X-Wing public key: ML-KEM-768's (1184) ‖ X25519's (32).
+pub const AGREE_PUB_LEN: usize = 1216;
+
+/// An X-Wing public key, as raw bytes.
+pub type AgreePub = [u8; AGREE_PUB_LEN];
+
+type XWing = hpke::kem::XWing;
+
+/// The identity's agreement key: an X-Wing (ML-KEM-768 + X25519) key pair,
+/// kept as its 32-byte seed.
+pub struct AgreementKeyPair {
+    private: <XWing as hpke::Kem>::PrivateKey,
+    public: AgreePub,
+}
 
 impl AgreementKeyPair {
     pub fn from_private(private_key: &[u8]) -> Result<Self> {
-        Ok(Self(x25519_dalek::StaticSecret::from(fixed::<KEY_LEN>("X25519 private key", private_key)?)))
+        use hpke::{Deserializable as _, Serializable as _};
+        let seed = Zeroizing::new(fixed::<AGREE_PRIVATE_LEN>("X-Wing private key", private_key)?);
+        let private = <XWing as hpke::Kem>::PrivateKey::from_bytes(&seed[..])
+            .map_err(|_| CryptoError::new("bad X-Wing private key"))?;
+        let public = <XWing as hpke::Kem>::sk_to_pk(&private).to_bytes().into();
+        Ok(Self { private, public })
     }
 
     pub fn generate() -> Self {
-        Self::from_private(&Zeroizing::new(random_bytes::<KEY_LEN>())[..]).expect("32 bytes")
+        Self::from_private(&Zeroizing::new(random_bytes::<AGREE_PRIVATE_LEN>())[..]).expect("32 bytes")
     }
 
-    pub fn private_key(&self) -> Zeroizing<[u8; KEY_LEN]> {
-        Zeroizing::new(self.0.to_bytes())
+    pub fn private_key(&self) -> Zeroizing<[u8; AGREE_PRIVATE_LEN]> {
+        use hpke::Serializable as _;
+        Zeroizing::new(self.private.to_bytes().into())
     }
 
-    pub fn public_key(&self) -> [u8; KEY_LEN] {
-        x25519_dalek::PublicKey::from(&self.0).to_bytes()
+    pub fn public_key(&self) -> AgreePub {
+        self.public
     }
+
+    pub(crate) fn hpke_private(&self) -> &<XWing as hpke::Kem>::PrivateKey {
+        &self.private
+    }
+}
+
+/// True for a well-formed X-Wing public key: 1216 bytes, and its ML-KEM-768
+/// half passes FIPS 203's encapsulation key check (every coefficient below
+/// q). The X25519 half is any 32 bytes. The server applies the same rule, so
+/// no member can be admitted with a key nobody can wrap a list key to.
+pub fn is_agree_pub(b: &[u8]) -> bool {
+    use hpke::Deserializable as _;
+    b.len() == AGREE_PUB_LEN && <XWing as hpke::Kem>::PublicKey::from_bytes(b).is_ok()
 }
 
 /// Go's `ed25519.Verify` semantics as closely as `ed25519-dalek` allows:

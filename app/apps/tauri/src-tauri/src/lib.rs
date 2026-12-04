@@ -88,7 +88,8 @@ pub(crate) fn profile() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // The process default too, for libraries that build their own TLS config (the updater). First wins, so first.
+    let _ = net::tls_provider().install_default();
     #[cfg_attr(mobile, allow(unused_mut))]
     let mut builder = tauri::Builder::default();
     #[cfg(desktop)]

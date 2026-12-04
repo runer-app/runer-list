@@ -1,5 +1,6 @@
 use super::entry::{Entry, Key, parse_entry};
 use super::error::{LogError, LogErrorCode as C};
+use runer_crypto::AgreePub;
 use runer_crypto::invite::{PublicIdentity, verify_join_proof};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,8 +18,8 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub role: Role,
-    /// X25519 key from the entry that admitted them (`author_agree` or `subject_agree`).
-    pub agree: Key,
+    /// X-Wing key from the entry that admitted them (`author_agree` or `subject_agree`).
+    pub agree: AgreePub,
     /// Seq of that entry.
     pub since: u64,
     /// The link invite's key, for a member who joined with one.
@@ -66,7 +67,7 @@ fn require_envelope_for_each(e: &Entry, remaining: &BTreeMap<Key, Member>) -> Re
 }
 
 /// Fields the parser guarantees for the entry's type (rule 8), read without a panic path.
-fn required(k: Option<Key>, what: &str) -> Result<Key, LogError> {
+fn required<T>(k: Option<T>, what: &str) -> Result<T, LogError> {
     k.ok_or_else(|| LogError::malformed(format!("missing {what}")))
 }
 

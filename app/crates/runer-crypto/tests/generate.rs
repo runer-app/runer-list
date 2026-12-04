@@ -8,23 +8,27 @@
 //! (`VECTORS_DIR` picks another directory). A changed
 //! vector counts once the server's Go check passes too (`make test-unit` in `server/`).
 //!
-//! The `hpke` crate won't take a raw ephemeral key, so envelopes are sealed
-//! with a fixed-output RNG: `hpke` turns its output (SHA-256 of the
-//! envelope's name) into the ephemeral key with `DeriveKeyPair`, and the
-//! vector records that derived private key, which the Go test re-seals with.
+//! X-Wing encapsulation takes 64 random bytes. Envelopes are sealed with an
+//! RNG that gives out fixed bytes (HKDF of the envelope's name), recorded as
+//! `encap_randomness`, so they come out the same every time.
+//!
+//! `xwing.json` is the X-Wing draft's own test vectors
+//! (`data/xwing-draft-vectors.json`), reproduced through `hpke`'s X-Wing:
+//! the generator fails unless every value comes out as the draft has it.
 
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
+use hpke::kem::XWing;
 use hpke::rand_core::{TryCryptoRng, TryRng};
 use hpke::{Deserializable as _, Kem as _, OpModeS, Serializable as _};
+use runer_crypto::AgreementKeyPair;
 use runer_crypto::account::*;
 use runer_crypto::content::*;
 use runer_crypto::encoding::decode_base64url;
 use runer_crypto::invite::*;
 use runer_crypto::labels;
 use runer_crypto::list_keys::*;
-use runer_crypto::primitives::sha256;
+use runer_crypto::primitives::hkdf;
 use runer_crypto::safety::safety_code;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -56,7 +60,7 @@ const BOB: Person = Person {
     agree_private: "709f84b6d04b4e429a525f38e8ab9de468277bd6e58bb4d1ff70cee18ac45de4",
 };
 
-/// Only her public keys are used (the safety code): sign, agree.
+/// Only her public keys are used (the safety code): sign_pub, and the agree key by its X-Wing seed.
 const CAROL: (&str, &str) = (
     "b0f61b63e8c05bb3932ac59092e7b654613fcc7d3974b71114f3fb3fb7047370",
     "599a60bf0eb4e074d19fc6374110401466cad28b247a5deb94dff38a81fb8e48",
@@ -232,14 +236,14 @@ fn identity_bundle() -> J {
         (
             "description",
             s(
-                "Identity Bundle = nonce(12) ‖ AES-256-GCM(wrap_key, 0x01 ‖ sign_seed ‖ agree_private, AD = auth_pub ‖ uint64be(bundle_gen)). E2EE §3.3.",
+                "Identity Bundle = nonce(12) ‖ AES-256-GCM(wrap_key, 0x02 ‖ sign_seed ‖ agree_private, AD = auth_pub ‖ uint64be(bundle_gen)). agree_private is the 32-byte X-Wing seed; agree_pub its 1216-byte X-Wing public key. E2EE §3.3.",
             ),
         ),
         ("cases", A(BUNDLES.iter().map(case).collect())),
     ])
 }
 
-/// An RNG that gives out `ikm` once: all HPKE asks for is the keying material of the ephemeral key.
+/// An RNG that gives out fixed bytes once: all X-Wing encapsulation asks for is its 64 bytes of randomness.
 struct Once<'a>(Option<&'a [u8]>);
 
 impl TryRng for Once<'_> {
@@ -251,28 +255,26 @@ impl TryRng for Once<'_> {
         unreachable!("HPKE fills bytes")
     }
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
-        dst.copy_from_slice(self.0.take().expect("one ephemeral key per envelope"));
+        dst.copy_from_slice(self.0.take().expect("one encapsulation per envelope"));
         Ok(())
     }
 }
 
 impl TryCryptoRng for Once<'_> {}
 
-/// As `seal_envelope`, with the ephemeral key derived from `ikm`. Returns that key's private half and `hpke_ciphertext`.
-fn seal_envelope_from(ikm: &[u8], info: &[u8], agree_pub: &[u8], list_key: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    type Kem = X25519HkdfSha256;
-    let pk = <Kem as hpke::Kem>::PublicKey::from_bytes(agree_pub).unwrap();
-    let (enc, ct) = hpke::single_shot_seal_with_rng::<AesGcm256, HkdfSha256, Kem>(
+/// As `seal_envelope`, with X-Wing's 64 bytes of encapsulation randomness given. Returns `hpke_ciphertext`.
+fn seal_envelope_from(randomness: &[u8], info: &[u8], agree_pub: &[u8], list_key: &[u8]) -> Vec<u8> {
+    let pk = <XWing as hpke::Kem>::PublicKey::from_bytes(agree_pub).unwrap();
+    let (enc, ct) = hpke::single_shot_seal_with_rng::<AesGcm256, HkdfSha256, XWing>(
         &OpModeS::Base,
         &pk,
         info,
         list_key,
         &[],
-        &mut Once(Some(ikm)),
+        &mut Once(Some(randomness)),
     )
     .unwrap();
-    let (ephemeral, _) = Kem::derive_keypair(ikm);
-    (ephemeral.to_bytes().to_vec(), [&enc.to_bytes()[..], &ct].concat())
+    [&enc.to_bytes()[..], &ct].concat()
 }
 
 fn list_keys() -> J {
@@ -293,8 +295,8 @@ fn list_keys() -> J {
         let to = public(p);
         let name = format!("{}, epoch {e}", p.name);
         let info = envelope_info(&list, e as u64, &to.sign_pub).unwrap();
-        let ikm = sha256(format!("vector envelope: {name}").as_bytes());
-        let (ephemeral, sealed) = seal_envelope_from(&ikm, &info, &to.agree_pub, &unhex(LIST_KEYS[e]));
+        let randomness = hkdf(name.as_bytes(), b"vector envelope", 64);
+        let sealed = seal_envelope_from(&randomness, &info, &to.agree_pub, &unhex(LIST_KEYS[e]));
         O(vec![
             ("name", s(name)),
             ("list", s(LIST)),
@@ -302,8 +304,7 @@ fn list_keys() -> J {
             ("recipient_sign_pub", h(&to.sign_pub)),
             ("recipient_agree_pub", h(&to.agree_pub)),
             ("recipient_agree_private", s(p.agree_private)),
-            ("ephemeral_private", h(ephemeral)),
-            ("ephemeral_pub", h(&sealed[..32])),
+            ("encap_randomness", h(&randomness[..])),
             ("info", h(info)),
             ("list_key", s(LIST_KEYS[e])),
             ("hpke_ciphertext", h(&sealed)),
@@ -313,7 +314,7 @@ fn list_keys() -> J {
         (
             "description",
             s(format!(
-                "document_key = HKDF(K_e, info=\"{}\"); key_chain(e) = AES-256-GCM(HKDF(K_e, info=\"{}\"), nonce = 12 zero bytes, K_{{e-1}}, empty AD) (ciphertext ‖ tag, 48 bytes). Envelopes: HPKE base mode DHKEM(X25519, HKDF-SHA256)/HKDF-SHA256/AES-256-GCM, info = \"{}\" ‖ 0x00 ‖ list_id(32 raw) ‖ uint64be(epoch) ‖ recipient identity_sign_pub(32), empty AAD, plaintext K_e; hpke_ciphertext = enc(32) ‖ ciphertext ‖ tag. E2EE §5.",
+                "document_key = HKDF(K_e, info=\"{}\"); key_chain(e) = AES-256-GCM(HKDF(K_e, info=\"{}\"), nonce = 12 zero bytes, K_{{e-1}}, empty AD) (ciphertext ‖ tag, 48 bytes). Envelopes: HPKE base mode with KEM X-Wing (MLKEM768-X25519, id 0x647a), KDF HKDF-SHA256, AEAD AES-256-GCM; info = \"{}\" ‖ 0x00 ‖ list_id(32 raw) ‖ uint64be(epoch) ‖ recipient identity_sign_pub(32), empty AAD, plaintext K_e; hpke_ciphertext = enc(1120) ‖ ciphertext ‖ tag (1168 bytes). recipient_agree_private is the recipient's X-Wing seed; encap_randomness the 64 bytes X-Wing encapsulation took (eseed). E2EE §5.",
                 labels::LIST,
                 labels::CHAIN,
                 labels::ENVELOPE
@@ -386,7 +387,7 @@ fn invite() -> J {
         (
             "description",
             s(format!(
-                "id = HKDF(s, info=\"{}\", 16 bytes) (sent to the server as base64url); enc, mac = HKDF(s, info=\"{}\"/\"-mac\", 32 bytes). package = nonce(12) ‖ AES-256-GCM(enc, canonical JSON, AD = \"{}\" ‖ 0x00 ‖ id). join name = nonce(12) ‖ AES-256-GCM(enc, UTF-8 display name, AD = \"{}\" ‖ 0x00 ‖ id). invite_proof = HMAC-SHA-256(mac, id ‖ joiner sign_pub ‖ joiner agree_pub) (approve-first). E2EE §6, §6.2. Link invites: see \"link\".",
+                "id = HKDF(s, info=\"{}\", 16 bytes) (sent to the server as base64url); enc, mac = HKDF(s, info=\"{}\"/\"-mac\", 32 bytes). package = nonce(12) ‖ AES-256-GCM(enc, canonical JSON, AD = \"{}\" ‖ 0x00 ‖ id). join name = nonce(12) ‖ AES-256-GCM(enc, UTF-8 display name, AD = \"{}\" ‖ 0x00 ‖ id). invite_proof = HMAC-SHA-256(mac, id ‖ joiner sign_pub(32) ‖ joiner agree_pub(1216, X-Wing)) (approve-first). E2EE §6, §6.2. Link invites: see \"link\".",
                 labels::INVITE_ID,
                 labels::INVITE_ENC,
                 labels::INVITE_PACKAGE,
@@ -422,7 +423,7 @@ fn invite() -> J {
                 (
                     "description",
                     s(format!(
-                        "invite key seed = HKDF(s, info=\"{}\", 32 bytes), an Ed25519 seed; invite_pub is its public key. The link package adds \"owner_name\" (the owner's account name; left out when empty), then \"epoch\" and \"list_key\" (base64url K_e) after \"name\", same AEAD and AD as above. join message = \"{}\" ‖ 0x00 ‖ list_id(32 raw) ‖ joiner sign_pub ‖ joiner agree_pub; join_proof = Ed25519(invite key, join message), the join entry's invite_proof. E2EE §6.1.",
+                        "invite key seed = HKDF(s, info=\"{}\", 32 bytes), an Ed25519 seed; invite_pub is its public key. The link package adds \"owner_name\" (the owner's account name; left out when empty), then \"epoch\" and \"list_key\" (base64url K_e) after \"name\", same AEAD and AD as above. join message = \"{}\" ‖ 0x00 ‖ list_id(32 raw) ‖ joiner sign_pub(32) ‖ joiner agree_pub(1216); join_proof = Ed25519(invite key, join message), the join entry's invite_proof. E2EE §6.1.",
                         labels::INVITE_SIGN,
                         labels::JOIN
                     )),
@@ -451,6 +452,7 @@ fn safety_codes() -> J {
             ("code", s(safety_code(sign_pub, agree_pub).unwrap().join(" "))),
         ])
     };
+    let carol = AgreementKeyPair::from_private(&unhex(CAROL.1)).unwrap().public_key();
     let of = |p: &Person| {
         let id = public(p);
         case(p.name, &id.sign_pub, &id.agree_pub)
@@ -459,12 +461,50 @@ fn safety_codes() -> J {
         (
             "description",
             s(format!(
-                "h = SHA-256(\"{}\" ‖ 0x00 ‖ sign_pub ‖ agree_pub); for i in 0..5: uint40be(h[5i:5i+5]) mod 100000, as 5 digits; groups joined by spaces. E2EE §6.",
+                "h = SHA-256(\"{}\" ‖ 0x00 ‖ sign_pub(32) ‖ agree_pub(1216, X-Wing)); for i in 0..5: uint40be(h[5i:5i+5]) mod 100000, as 5 digits; groups joined by spaces. E2EE §6.",
                 labels::SAFETY
             )),
         ),
         ("label", s(labels::SAFETY)),
-        ("cases", A(vec![of(&ALICE), of(&BOB), case("carol", &unhex(CAROL.0), &unhex(CAROL.1))])),
+        ("cases", A(vec![of(&ALICE), of(&BOB), case("carol", &unhex(CAROL.0), &carol)])),
+    ])
+}
+
+/// The X-Wing draft's test vectors, each value recomputed with `hpke`'s X-Wing:
+/// the key pair from the seed, encapsulation with the given randomness, and
+/// decapsulation. Panics on any difference from the draft.
+fn xwing() -> J {
+    let draft: serde_json::Value =
+        serde_json::from_str(include_str!("data/xwing-draft-vectors.json")).expect("draft vectors");
+    let case = |v: &serde_json::Value| {
+        let field = |k: &str| unhex(v[k].as_str().unwrap());
+        let (seed, eseed) = (field("seed"), field("eseed"));
+        let sk = <XWing as hpke::Kem>::PrivateKey::from_bytes(&seed).unwrap();
+        let pk = XWing::sk_to_pk(&sk);
+        let (ss, ct) = XWing::encap_with_rng(&pk, None, &mut Once(Some(&eseed))).unwrap();
+        let ss_back = XWing::decap(&sk, None, &ct).unwrap();
+        assert_eq!(sk.to_bytes().to_vec(), field("sk"), "sk");
+        assert_eq!(pk.to_bytes().to_vec(), field("pk"), "pk");
+        assert_eq!(AgreementKeyPair::from_private(&seed).unwrap().public_key().to_vec(), field("pk"), "our pk");
+        assert_eq!(ct.to_bytes().to_vec(), field("ct"), "ct");
+        assert_eq!(ss.0.to_vec(), field("ss"), "ss");
+        assert_eq!(ss_back.0.to_vec(), field("ss"), "decapsulated ss");
+        O(vec![
+            ("seed", h(&seed)),
+            ("pk", h(pk.to_bytes())),
+            ("eseed", h(&eseed)),
+            ("ct", h(ct.to_bytes())),
+            ("ss", h(&ss.0[..])),
+        ])
+    };
+    O(vec![
+        (
+            "description",
+            s(
+                "X-Wing (draft-connolly-cfrg-xwing-kem-11; unchanged on the wire since -06) test vectors from the draft: seed is the 32-byte private key, pk the 1216-byte public key (ML-KEM-768 ‖ X25519), eseed the 64 bytes of encapsulation randomness, ct the 1120-byte ciphertext (the HPKE enc), ss the shared secret. Recomputed by hpke 0.14.1's X-Wing KEM (HPKE KEM id 0x647a, draft-ietf-hpke-pq), which envelopes use. E2EE §10.",
+            ),
+        ),
+        ("cases", A(draft.as_array().unwrap().iter().map(case).collect())),
     ])
 }
 
@@ -477,6 +517,7 @@ fn generate() -> Vec<(&'static str, String)> {
         ("content.json", content()),
         ("invite.json", invite()),
         ("safety-code.json", safety_codes()),
+        ("xwing.json", xwing()),
     ]
     .into_iter()
     .map(|(file, json)| {
@@ -519,12 +560,10 @@ fn generated_envelopes_open_and_come_out_the_same_every_time() {
             &list_id_bytes(LIST).unwrap(),
             e["epoch"].as_u64().unwrap(),
             &field(e, "recipient_sign_pub"),
-            &field(e, "recipient_agree_private"),
+            &runer_crypto::AgreementKeyPair::from_private(&field(e, "recipient_agree_private")).unwrap(),
             &field(e, "hpke_ciphertext"),
         )
         .unwrap();
         assert_eq!(key.to_vec(), field(e, "list_key"));
-        let ephemeral = runer_crypto::AgreementKeyPair::from_private(&field(e, "ephemeral_private")).unwrap();
-        assert_eq!(ephemeral.public_key().to_vec(), field(e, "ephemeral_pub"));
     }
 }

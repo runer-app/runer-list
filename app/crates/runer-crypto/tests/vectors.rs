@@ -1,14 +1,14 @@
 //! The shared crypto vectors (`protocol/vectors` at the repo
 //! root, checked by the Go server too). Every value the crate can compute
-//! from the vector's inputs must come out byte for byte; sealed envelopes,
-//! whose ephemeral key the `hpke` crate can't take as input, must open.
+//! from the vector's inputs must come out byte for byte, and sealed envelopes
+//! must open.
 
 use runer_crypto::account::*;
 use runer_crypto::content::*;
 use runer_crypto::invite::*;
 use runer_crypto::list_keys::*;
 use runer_crypto::safety::safety_code;
-use runer_crypto::{SigningKeyPair, ed25519_verify};
+use runer_crypto::{AgreementKeyPair, SigningKeyPair, ed25519_verify};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -95,19 +95,30 @@ fn list_keys_and_envelopes() {
         let epoch = e["epoch"].as_u64().unwrap();
         let sign_pub = unhex(&e["recipient_sign_pub"]);
         assert_eq!(envelope_info(&list, epoch, &sign_pub).unwrap(), unhex(&e["info"]));
-        let key = open_envelope(
-            &list,
-            epoch,
-            &sign_pub,
-            &unhex(&e["recipient_agree_private"]),
-            &unhex(&e["hpke_ciphertext"]),
-        )
-        .unwrap();
+        let me = AgreementKeyPair::from_private(&unhex(&e["recipient_agree_private"])).unwrap();
+        assert_eq!(me.public_key().to_vec(), unhex(&e["recipient_agree_pub"]));
+        let sealed = unhex(&e["hpke_ciphertext"]);
+        assert_eq!(sealed.len(), ENVELOPE_LEN);
+        let key = open_envelope(&list, epoch, &sign_pub, &me, &sealed).unwrap();
         assert_eq!(key.to_vec(), unhex(&e["list_key"]), "{}", text(&e["name"]));
-        // The recorded ephemeral key is consistent: its public half is `enc`.
-        let eph = runer_crypto::AgreementKeyPair::from_private(&unhex(&e["ephemeral_private"])).unwrap();
-        assert_eq!(eph.public_key().to_vec(), unhex(&e["ephemeral_pub"]));
-        assert_eq!(unhex(&e["hpke_ciphertext"])[..32], unhex(&e["ephemeral_pub"])[..]);
+    }
+}
+
+/// The X-Wing draft's vectors through our agreement key and `hpke`'s X-Wing:
+/// the public key from the seed, and the shared secret from the ciphertext.
+#[test]
+fn xwing() {
+    use hpke::{Deserializable as _, Kem as _, Serializable as _};
+    type XWing = hpke::kem::XWing;
+    let cases = load("xwing.json")["cases"].as_array().unwrap().clone();
+    assert_eq!(cases.len(), 3);
+    for c in &cases {
+        let seed = unhex(&c["seed"]);
+        assert_eq!(AgreementKeyPair::from_private(&seed).unwrap().public_key().to_vec(), unhex(&c["pk"]));
+        let sk = <XWing as hpke::Kem>::PrivateKey::from_bytes(&seed).unwrap();
+        assert_eq!(XWing::sk_to_pk(&sk).to_bytes().to_vec(), unhex(&c["pk"]));
+        let ct = <XWing as hpke::Kem>::EncappedKey::from_bytes(&unhex(&c["ct"])).unwrap();
+        assert_eq!(XWing::decap(&sk, None, &ct).unwrap().0.to_vec(), unhex(&c["ss"]));
     }
 }
 

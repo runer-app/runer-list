@@ -64,7 +64,7 @@ func (c *Client) SignGroupEntry(entry GroupEntry) (raw, sig []byte, err error) {
 func InboxGenesis(id *Identity) (raw, sig []byte, err error) {
 	raw, err = canonicalJSON(GroupEntry{
 		V: 1, Type: "create", Author: b64(id.SignPub), AuthorAgree: b64(id.AgreePub),
-		Envelopes: []GroupEnvelope{{Recipient: b64(id.SignPub), HPKECiphertext: "azA"}},
+		Envelopes: []GroupEnvelope{{Recipient: b64(id.SignPub), HPKECiphertext: Ciphertext}},
 		Ts:        time.Now().UnixMilli(),
 	})
 	if err != nil {

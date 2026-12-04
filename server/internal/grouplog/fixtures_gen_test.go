@@ -2,6 +2,7 @@ package grouplog
 
 import (
 	"crypto/ed25519"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"runer-api/internal/httpx"
 )
 
 // TestGenerateFixtures (re)writes protocol/log-fixtures/*.json: the shared
@@ -42,10 +45,10 @@ func TestGenerateFixtures(t *testing.T) {
 		genesisRaw, genesisSig := signEntry(t, alicePriv, genesis)
 		groupID := groupIDFromGenesis(genesisRaw)
 
-		aliceEnvOnly := []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: b64([]byte("ct-for-alice"))}}
+		aliceEnvOnly := []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: fakeEnvelope("ct-for-alice")}}
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addRaw, addSig := signEntry(t, alicePriv, add)
 
@@ -74,7 +77,7 @@ func TestGenerateFixtures(t *testing.T) {
 
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addRaw, _ := signEntry(t, alicePriv, add)
 		_, wrongSig := signEntry(t, bobPriv, add) // signed by the wrong key
@@ -97,7 +100,7 @@ func TestGenerateFixtures(t *testing.T) {
 
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64([]byte("not-the-real-genesis-bytes")), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addRaw, addSig := signEntry(t, alicePriv, add)
 
@@ -119,14 +122,14 @@ func TestGenerateFixtures(t *testing.T) {
 
 		addCarol := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(carolPub), SubjectAgree: agreeKey("carol"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(carolPub), HPKECiphertext: b64([]byte("ct-for-carol"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(carolPub), HPKECiphertext: fakeEnvelope("ct-for-carol")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addCarolRaw, addCarolSig := signEntry(t, alicePriv, addCarol)
 
 		_, carolPriv := fixtureKey("carol")
 		addBobByCarol := wireEntry{V: 1, Group: groupID, Seq: 2, Prev: hashB64(addCarolRaw), Type: TypeAdd,
 			Author: b64(carolPub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(2 * time.Minute).UnixMilli()}
 		addBobRaw, addBobSig := signEntry(t, carolPriv, addBobByCarol)
 
@@ -149,7 +152,7 @@ func TestGenerateFixtures(t *testing.T) {
 
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addRaw, addSig := signEntry(t, alicePriv, add)
 
@@ -179,14 +182,14 @@ func TestGenerateFixtures(t *testing.T) {
 
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		addRaw, addSig := signEntry(t, alicePriv, add)
 
 		// Alice (the owner) tries to remove herself.
 		remove := wireEntry{V: 1, Group: groupID, Seq: 2, Prev: hashB64(addRaw), Type: TypeRemove,
 			Author: b64(alicePub), Subject: b64(alicePub), Epoch: 1,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			KeyChain:  b64([]byte("key-chain-0-to-1")),
 			Ts:        baseTs.Add(2 * time.Minute).UnixMilli()}
 		removeRaw, removeSig := signEntry(t, alicePriv, remove)
@@ -224,7 +227,7 @@ func TestGenerateFixtures(t *testing.T) {
 
 		add := wireEntry{V: 1, Group: groupID, Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(-48 * time.Hour).UnixMilli()}
 		addRaw, addSig := signEntry(t, alicePriv, add)
 
@@ -274,7 +277,7 @@ func TestGenerateFixtures(t *testing.T) {
 		genesisRaw, genesisSig := signEntry(t, alicePriv, genesis)
 		add := wireEntry{V: 1, Group: groupIDFromGenesis(genesisRaw), Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
 			Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}},
 			Ts:        baseTs.Add(time.Minute).UnixMilli()}
 		canonical, _ := signEntry(t, alicePriv, add)
 		raw := []byte(m.mutate(add, string(canonical)))
@@ -305,7 +308,7 @@ func TestGenerateFixtures(t *testing.T) {
 		envs := func(keys ...ed25519.PublicKey) []wireEnvelope {
 			var out []wireEnvelope
 			for _, k := range keys {
-				out = append(out, wireEnvelope{Recipient: b64(k), HPKECiphertext: b64([]byte("ct"))})
+				out = append(out, wireEnvelope{Recipient: b64(k), HPKECiphertext: fakeEnvelope("ct")})
 			}
 			return out
 		}
@@ -348,7 +351,7 @@ func TestGenerateFixtures(t *testing.T) {
 			l.invite(alicePriv, invB, 0, time.Hour)
 			l.uninvite(alicePriv, invB, 0)
 			l.append(alicePriv, wireEntry{Type: TypeRemove, Author: b64(alicePub), Subject: b64(bobPub), Epoch: 1,
-				Envelopes: []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: b64([]byte("ct-for-alice"))}},
+				Envelopes: []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: fakeEnvelope("ct-for-alice")}},
 				KeyChain:  b64([]byte("key-chain-0-to-1"))})
 		}},
 		{"join_after_uninvite", false, func(l *linkLog) {
@@ -361,7 +364,7 @@ func TestGenerateFixtures(t *testing.T) {
 			inv, invPriv := fixtureKey("invite-a")
 			l.invite(alicePriv, inv, 0, time.Hour)
 			l.append(alicePriv, wireEntry{Type: TypeRotate, Author: b64(alicePub), Epoch: 1,
-				Envelopes: []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: b64([]byte("ct-for-alice"))}},
+				Envelopes: []wireEnvelope{{Recipient: b64(alicePub), HPKECiphertext: fakeEnvelope("ct-for-alice")}},
 				KeyChain:  b64([]byte("key-chain-0-to-1"))})
 			l.join(bobPriv, "bob", inv, invPriv, 1)
 		}},
@@ -401,7 +404,7 @@ func TestGenerateFixtures(t *testing.T) {
 		{"invite_by_non_owner", false, func(l *linkLog) {
 			inv, _ := fixtureKey("invite-a")
 			l.append(alicePriv, wireEntry{Type: TypeAdd, Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"),
-				Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}}})
+				Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}}})
 			l.invite(bobPriv, inv, 0, time.Hour)
 		}},
 		{"invite_expiry_too_far", false, func(l *linkLog) {
@@ -417,7 +420,7 @@ func TestGenerateFixtures(t *testing.T) {
 		{"entry_for_other_group", false, func(l *linkLog) {
 			l.group = groupIDFromGenesis([]byte("another genesis"))
 			l.append(alicePriv, wireEntry{Type: TypeAdd, Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: agreeKey("bob"),
-				Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: b64([]byte("ct-for-bob"))}}})
+				Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: fakeEnvelope("ct-for-bob")}}})
 		}},
 	}
 	for i, c := range linkCases {
@@ -436,10 +439,45 @@ func TestGenerateFixtures(t *testing.T) {
 		{"create_envelope_not_author", false, bobPub},
 	} {
 		genesis := wireEntry{V: 1, Seq: 0, Type: TypeCreate, Author: b64(alicePub), AuthorAgree: agreeKey("alice"), Epoch: 0,
-			Envelopes: []wireEnvelope{{Recipient: b64(c.recipient), HPKECiphertext: b64([]byte("ct-k0"))}},
+			Envelopes: []wireEnvelope{{Recipient: b64(c.recipient), HPKECiphertext: fakeEnvelope("ct-k0")}},
 			Ts:        baseTs.Add(time.Duration(40+i) * 24 * time.Hour).UnixMilli()}
 		raw, sig := signEntry(t, alicePriv, genesis)
 		writeFixture(t, dir, fixture{Name: c.name, Valid: c.valid, Entries: []fixtureEntry{{Raw: raw, Sig: sig}}})
+	}
+
+	// --- Invalid: agreement keys and envelopes of the wrong shape. An
+	// agreement key is a well-formed X-Wing public key (an X25519 key, the
+	// old format, is too short); an envelope is exactly EnvelopeSize bytes. ---
+	{
+		badMLKEM := rawAgree("bob")
+		badMLKEM[0], badMLKEM[1] = 0xff, badMLKEM[1]|0x0f // first ML-KEM coefficient 0xfff, not below q
+		x25519Only := rawAgree("bob")[httpx.AgreeKeySize-32:]
+		for i, c := range []struct {
+			name         string
+			authorAgree  string
+			subjectAgree string
+			envelope     string
+		}{
+			{"create_agree_x25519_size", b64(rawAgree("alice")[httpx.AgreeKeySize-32:]), agreeKey("bob"), fakeEnvelope("ct-for-bob")},
+			{"add_agree_x25519_size", agreeKey("alice"), b64(x25519Only), fakeEnvelope("ct-for-bob")},
+			{"add_agree_not_xwing", agreeKey("alice"), b64(badMLKEM), fakeEnvelope("ct-for-bob")},
+			{"envelope_x25519_size", agreeKey("alice"), agreeKey("bob"), b64(make([]byte, 80))},
+			{"envelope_one_byte_long", agreeKey("alice"), agreeKey("bob"), b64(make([]byte, EnvelopeSize+1))},
+		} {
+			baseTs := baseTs.Add(time.Duration(50+i) * 24 * time.Hour)
+			genesis := wireEntry{V: 1, Seq: 0, Type: TypeCreate, Author: b64(alicePub), AuthorAgree: c.authorAgree, Epoch: 0, Ts: baseTs.UnixMilli()}
+			genesisRaw, genesisSig := signEntry(t, alicePriv, genesis)
+			entries := []fixtureEntry{{Raw: genesisRaw, Sig: genesisSig}}
+			if c.authorAgree == agreeKey("alice") {
+				add := wireEntry{V: 1, Group: groupIDFromGenesis(genesisRaw), Seq: 1, Prev: hashB64(genesisRaw), Type: TypeAdd,
+					Author: b64(alicePub), Subject: b64(bobPub), SubjectAgree: c.subjectAgree, Epoch: 0,
+					Envelopes: []wireEnvelope{{Recipient: b64(bobPub), HPKECiphertext: c.envelope}},
+					Ts:        baseTs.Add(time.Minute).UnixMilli()}
+				raw, sig := signEntry(t, alicePriv, add)
+				entries = append(entries, fixtureEntry{Raw: raw, Sig: sig})
+			}
+			writeFixture(t, dir, fixture{Name: c.name, Valid: false, Entries: entries})
+		}
 	}
 
 	t.Logf("wrote fixtures to %s", dir)
@@ -493,9 +531,22 @@ func (l *linkLog) join(joinerPriv ed25519.PrivateKey, label string, inv ed25519.
 		Epoch: epoch, Invite: b64(inv), InviteProof: b64(proof)})
 }
 
+// rawAgree is label's X-Wing public key, from the seed SHA-256("grouplog-fixture-agree:" + label).
 func rawAgree(label string) []byte {
-	k := sha256.Sum256([]byte("grouplog-fixture-agree:" + label))
-	return k[:]
+	seed := sha256.Sum256([]byte("grouplog-fixture-agree:" + label))
+	k, err := hpke.MLKEM768X25519().NewPrivateKey(seed[:])
+	if err != nil {
+		panic(err)
+	}
+	return k.PublicKey().Bytes()
+}
+
+// fakeEnvelope stands in for an hpke_ciphertext: label, padded with zeros
+// to EnvelopeSize. Validators check an envelope's size, never its content.
+func fakeEnvelope(label string) string {
+	b := make([]byte, EnvelopeSize)
+	copy(b, label)
+	return b64(b)
 }
 
 func fixtureKey(label string) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -507,8 +558,7 @@ func fixtureKey(label string) (ed25519.PublicKey, ed25519.PrivateKey) {
 // agreeKey is a fixed stand-in X25519 public key: validators only check
 // its presence and length, and servers that it matches the account.
 func agreeKey(label string) string {
-	k := sha256.Sum256([]byte("grouplog-fixture-agree:" + label))
-	return b64(k[:])
+	return b64(rawAgree(label))
 }
 
 func signEntry(t *testing.T, priv ed25519.PrivateKey, w wireEntry) (raw, sig []byte) {

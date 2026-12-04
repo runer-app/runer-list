@@ -24,11 +24,13 @@ serde_json = "1"
 zeroize = "1.9.0"
 rusqlite = { version = "0.40", features = ["bundled"] }
 time = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+# TLS: one rustls config with the aws-lc-rs provider (`net::tls_config`), handed to both.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider"] }
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
 url = "2"
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
@@ -47,3 +49,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "2"
+
+[dev-dependencies]
+# A throwaway localhost certificate for the TLS handshake tests, made in memory.
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }

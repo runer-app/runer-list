@@ -190,8 +190,8 @@ func TestListOverTheLimitKeepsWorking(t *testing.T) {
 		V: 1, Group: l.ID, Seq: l.HeadSeq + 1, Prev: l.HeadHash, Type: "rotate",
 		Author: b64pub(alice), Epoch: l.Epoch + 1,
 		Envelopes: []testclient.GroupEnvelope{
-			{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}, {Recipient: b64pub(bob), HPKECiphertext: "Y3Q"},
-			{Recipient: b64pub(carol), HPKECiphertext: "Y3Q"},
+			{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}, {Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext},
+			{Recipient: b64pub(carol), HPKECiphertext: testclient.Ciphertext},
 		},
 		KeyChain: "a2M", Ts: time.Now().UnixMilli(),
 	})

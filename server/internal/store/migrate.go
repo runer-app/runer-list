@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -16,6 +17,33 @@ var migrationFiles embed.FS
 
 // migrateLockKey is the advisory lock held while migrating ("runer-mi").
 const migrateLockKey = 0x72756e65722d6d69
+
+// xwingMigration makes agreement keys X-Wing keys. Data from before it
+// can't be used: its list keys are wrapped to X25519 keys.
+const xwingMigration = "0009_xwing_agreement_keys.sql"
+
+// ErrOldFormat is a database written by a server from before X-Wing
+// agreement keys. Nothing in it is changed or deleted.
+var ErrOldFormat = errors.New("this database holds accounts and lists from an older server version, " +
+	"whose keys this version can't use (agreement keys are now X-Wing; see the release notes). " +
+	"Nothing was changed or deleted. Start this server with a new, empty database; " +
+	"everyone signs up again and recreates their lists")
+
+// refuseOldFormat returns ErrOldFormat if any account has an agreement key
+// that isn't an X-Wing key. Every list has an owner account, so no account
+// with an old key means no old list either.
+func refuseOldFormat(ctx context.Context, conn *pgxpool.Conn) error {
+	var old int64
+	if err := conn.QueryRow(ctx,
+		`SELECT count(*) FROM accounts WHERE octet_length(identity_agree_pub) <> 1216`,
+	).Scan(&old); err != nil {
+		return fmt.Errorf("check for old-format data: %w", err)
+	}
+	if old > 0 {
+		return fmt.Errorf("%w (%d accounts)", ErrOldFormat, old)
+	}
+	return nil
+}
 
 // Migrate applies every migration under migrations/ that has not yet run,
 // tracked in schema_migrations. Safe to call on every startup, also from
@@ -74,6 +102,12 @@ func migrateUpTo(ctx context.Context, pool *pgxpool.Pool, last string) error {
 		}
 		if applied {
 			continue
+		}
+
+		if name == xwingMigration {
+			if err := refuseOldFormat(ctx, conn); err != nil {
+				return err
+			}
 		}
 
 		sqlBytes, err := migrationFiles.ReadFile(path.Join("migrations", name))

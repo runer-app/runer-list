@@ -6,7 +6,7 @@ use runer_crypto::content::*;
 use runer_crypto::encoding::encode_hex;
 use runer_crypto::invite::*;
 use runer_crypto::list_keys::*;
-use runer_crypto::primitives::random_bytes;
+use runer_crypto::primitives::{aes_gcm_open_box, aes_gcm_seal_box, random_bytes};
 use runer_crypto::safety::safety_code;
 use runer_crypto::{SigningKeyPair, ed25519_verify};
 
@@ -93,6 +93,20 @@ fn identity_bundle_round_trips_and_is_bound_to_auth_pub_and_bundle_gen() {
     assert!(open_identity_bundle(&wrap[..], &auth_pub, 3, &flip(&bundle)).is_err());
 }
 
+#[test]
+fn identity_bundle_format_1_is_not_read() {
+    let ak = generate_account_key();
+    let wrap = derive_wrap_key(&ak[..]).unwrap();
+    let auth_pub = derive_auth_key(&ak[..]).unwrap().public_key();
+    let id = Identity::generate();
+    let bundle = seal_identity_bundle(&wrap[..], &auth_pub, 0, &id, None).unwrap();
+    let plain = aes_gcm_open_box(&wrap[..], &bundle, &[&auth_pub[..], &0u64.to_be_bytes()].concat()).unwrap();
+    assert_eq!(plain[0], 2);
+    let old = [&[1u8][..], &plain[1..]].concat();
+    let old = aes_gcm_seal_box(&wrap[..], &old, &[&auth_pub[..], &0u64.to_be_bytes()].concat(), None).unwrap();
+    assert!(open_identity_bundle(&wrap[..], &auth_pub, 0, &old).is_err());
+}
+
 mod list_keys {
     use super::*;
 
@@ -119,15 +133,48 @@ mod list_keys {
         let (bob_sign, bob_agree) = (bob.sign.public_key(), bob.agree.public_key());
         let to = EnvelopeTarget { sign_pub: &bob_sign, agree_pub: &bob_agree };
         let env = seal_envelope(&list, 4, &to, &k[..]).unwrap();
-        assert_eq!(env.len(), 80);
-        let bob_priv = bob.agree.private_key();
-        assert_eq!(open_envelope(&list, 4, &bob_sign, &bob_priv[..], &env).unwrap(), k);
+        assert_eq!(env.len(), ENVELOPE_LEN);
+        assert_eq!(ENVELOPE_LEN, 1120 + 32 + 16);
+        assert_eq!(open_envelope(&list, 4, &bob_sign, &bob.agree, &env).unwrap(), k);
 
-        assert!(open_envelope(&list, 5, &bob_sign, &bob_priv[..], &env).is_err());
-        assert!(open_envelope(&flip(&list), 4, &bob_sign, &bob_priv[..], &env).is_err());
-        assert!(open_envelope(&list, 4, &carol.sign.public_key(), &bob_priv[..], &env).is_err());
-        assert!(open_envelope(&list, 4, &bob_sign, &carol.agree.private_key()[..], &env).is_err());
-        assert!(open_envelope(&list, 4, &bob_sign, &bob_priv[..], &flip(&env)).is_err());
+        assert!(open_envelope(&list, 5, &bob_sign, &bob.agree, &env).is_err());
+        assert!(open_envelope(&flip(&list), 4, &bob_sign, &bob.agree, &env).is_err());
+        assert!(open_envelope(&list, 4, &carol.sign.public_key(), &bob.agree, &env).is_err());
+        assert!(open_envelope(&list, 4, &bob_sign, &carol.agree, &env).is_err());
+        assert!(open_envelope(&list, 4, &bob_sign, &bob.agree, &flip(&env)).is_err());
+        // The ML-KEM half alone, or the X25519 half alone, flipped: still no key.
+        let mut pq = env.clone();
+        pq[0] ^= 1;
+        assert!(open_envelope(&list, 4, &bob_sign, &bob.agree, &pq).is_err());
+        let mut classical = env.clone();
+        classical[1088] ^= 1;
+        assert!(open_envelope(&list, 4, &bob_sign, &bob.agree, &classical).is_err());
+        assert!(open_envelope(&list, 4, &bob_sign, &bob.agree, &env[..ENVELOPE_LEN - 1]).is_err());
+        assert!(open_envelope(&list, 4, &bob_sign, &bob.agree, &[&env[..], &[0]].concat()).is_err());
+    }
+
+    #[test]
+    fn seals_only_to_a_well_formed_x_wing_key() {
+        let k = generate_list_key();
+        let list = list_id_bytes(&list_hex()).unwrap();
+        let bob = Identity::generate();
+        let sign = bob.sign.public_key();
+        let good = bob.agree.public_key();
+        assert!(runer_crypto::is_agree_pub(&good));
+        // A 32-byte X25519 key, as before, is not an agreement key any more.
+        let x25519 = &good[1184..];
+        assert!(!runer_crypto::is_agree_pub(x25519));
+        assert!(seal_envelope(&list, 0, &EnvelopeTarget { sign_pub: &sign, agree_pub: x25519 }, &k[..]).is_err());
+        // The first ML-KEM coefficient set to 0xfff, not below q = 3329: FIPS 203's key check fails.
+        let mut bad = good;
+        bad[0] = 0xff;
+        bad[1] |= 0x0f;
+        assert!(!runer_crypto::is_agree_pub(&bad));
+        assert!(seal_envelope(&list, 0, &EnvelopeTarget { sign_pub: &sign, agree_pub: &bad }, &k[..]).is_err());
+        // The X25519 half is any 32 bytes.
+        let mut x = good;
+        x[1215] ^= 0xff;
+        assert!(runer_crypto::is_agree_pub(&x));
     }
 
     #[test]

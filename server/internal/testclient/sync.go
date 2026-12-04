@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"runer-api/internal/server"
 )
 
 // SyncConn is a real WebSocket connection to /v1/sync, using the same
@@ -19,7 +21,7 @@ type SyncConn struct {
 }
 
 func (c *Client) dialHeader() http.Header {
-	h := http.Header{"Origin": []string{c.Origin}}
+	h := http.Header{"Origin": []string{c.Origin}, server.ProtocolHeader: []string{protocolLevel}}
 	for k, v := range c.Header {
 		h[k] = v
 	}

@@ -193,9 +193,9 @@ describe('a hostile server', () => {
         type: 'add',
         author: core.me,
         subject: serverKey,
-        subject_agree: toBase64url(randomBytes(32)),
+        subject_agree: toBase64url(randomBytes(1216)),
         epoch: 0,
-        envelopes: [{ recipient: serverKey, hpke_ciphertext: toBase64url(randomBytes(80)) }],
+        envelopes: [{ recipient: serverKey, hpke_ciphertext: toBase64url(randomBytes(1168)) }],
         ts: Date.now(),
       }),
     );

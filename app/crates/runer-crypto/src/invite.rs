@@ -4,8 +4,9 @@
 use crate::encoding::{decode_base64url, encode_base64url, go_json_string};
 use crate::labels;
 use crate::primitives::{
-    CryptoError, GCM_NONCE, KEY_LEN, Result, SIG_LEN, SigningKeyPair, aes_gcm_open_box, aes_gcm_seal_box, check_safe,
-    ed25519_verify, fixed, hkdf, hkdf32, hmac_sha256, hmac_sha256_verify, random_bytes, require_len,
+    AGREE_PUB_LEN, CryptoError, GCM_NONCE, KEY_LEN, Result, SIG_LEN, SigningKeyPair, aes_gcm_open_box,
+    aes_gcm_seal_box, check_safe, ed25519_verify, fixed, hkdf, hkdf32, hmac_sha256, hmac_sha256_verify, random_bytes,
+    require_len,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -39,7 +40,7 @@ fn labelled_ad(label: &str, id: &[u8]) -> Vec<u8> {
     [&labels::labelled(label)[..], id].concat()
 }
 
-/// A member's two public keys.
+/// A member's two public keys: Ed25519 (32 bytes) and X-Wing (1216 bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicIdentity {
     pub sign_pub: Vec<u8>,
@@ -74,7 +75,7 @@ const PACKAGE_VERSION: u64 = 1;
 /// `,"epoch":…,"list_key":…` before the closing brace for a link invite.
 pub fn encode_invite_package(p: &InvitePackage) -> Result<Zeroizing<Vec<u8>>> {
     require_len("owner sign key", &p.owner.sign_pub, KEY_LEN)?;
-    require_len("owner agree key", &p.owner.agree_pub, KEY_LEN)?;
+    require_len("owner agree key", &p.owner.agree_pub, AGREE_PUB_LEN)?;
     let b = |x: &[u8]| go_json_string(&encode_base64url(x));
     let mut s = Zeroizing::new(format!(
         r#"{{"v":{PACKAGE_VERSION},"list":{},"log_head":{},"owner":{},"owner_agree":{},"name":{}"#,
@@ -151,11 +152,11 @@ pub fn derive_invite_sign_key(secret: &[u8]) -> Result<SigningKeyPair> {
     SigningKeyPair::from_seed(&hkdf32(secret, labels::INVITE_SIGN.as_bytes())[..])
 }
 
-/// `"…/join" ‖ 0x00 ‖ list_id(32) ‖ joiner sign_pub(32) ‖ joiner agree_pub(32)`.
+/// `"…/join" ‖ 0x00 ‖ list_id(32) ‖ joiner sign_pub(32) ‖ joiner agree_pub(1216)`.
 pub fn join_proof_message(list_id: &[u8], joiner: &PublicIdentity) -> Result<Vec<u8>> {
     require_len("list id", list_id, 32)?;
     require_len("sign key", &joiner.sign_pub, KEY_LEN)?;
-    require_len("agree key", &joiner.agree_pub, KEY_LEN)?;
+    require_len("agree key", &joiner.agree_pub, AGREE_PUB_LEN)?;
     Ok([&labels::labelled(labels::JOIN)[..], list_id, &joiner.sign_pub, &joiner.agree_pub].concat())
 }
 
@@ -171,7 +172,7 @@ pub fn verify_join_proof(invite_pub: &[u8], list_id: &[u8], joiner: &PublicIdent
 fn proof_input(id: &[u8], joiner: &PublicIdentity) -> Result<Vec<u8>> {
     require_len("invite id", id, INVITE_ID_LEN)?;
     require_len("sign key", &joiner.sign_pub, KEY_LEN)?;
-    require_len("agree key", &joiner.agree_pub, KEY_LEN)?;
+    require_len("agree key", &joiner.agree_pub, AGREE_PUB_LEN)?;
     Ok([id, &joiner.sign_pub, &joiner.agree_pub].concat())
 }
 

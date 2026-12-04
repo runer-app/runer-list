@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"runer-api/internal/httpx"
 )
 
 type EntryType string
@@ -63,8 +65,8 @@ type Entry struct {
 	Type    EntryType
 	Author  ed25519.PublicKey
 	Subject ed25519.PublicKey
-	// AuthorAgree (create) and SubjectAgree (add) are the X25519 keys the
-	// group key is wrapped to. Signed next to the signing key, so clients
+	// AuthorAgree (create) and SubjectAgree (add, join) are the X-Wing keys
+	// the group key is wrapped to. Signed next to the signing key, so clients
 	// never take an encryption key from the server.
 	AuthorAgree  []byte
 	SubjectAgree []byte
@@ -159,12 +161,12 @@ func Parse(raw, sig []byte) (Entry, error) {
 	}
 
 	if w.AuthorAgree != "" {
-		if e.AuthorAgree, err = decodeFixed(w.AuthorAgree, X25519KeySize); err != nil {
+		if e.AuthorAgree, err = decodeAgree(w.AuthorAgree); err != nil {
 			return Entry{}, fmt.Errorf("%w: author_agree: %v", ErrMalformed, err)
 		}
 	}
 	if w.SubjectAgree != "" {
-		if e.SubjectAgree, err = decodeFixed(w.SubjectAgree, X25519KeySize); err != nil {
+		if e.SubjectAgree, err = decodeAgree(w.SubjectAgree); err != nil {
 			return Entry{}, fmt.Errorf("%w: subject_agree: %v", ErrMalformed, err)
 		}
 	}
@@ -201,7 +203,7 @@ func Parse(raw, sig []byte) (Entry, error) {
 		if err != nil {
 			return Entry{}, fmt.Errorf("%w: envelope recipient: %v", ErrMalformed, err)
 		}
-		ct, err := decodeAny(we.HPKECiphertext)
+		ct, err := decodeFixed(we.HPKECiphertext, EnvelopeSize)
 		if err != nil {
 			return Entry{}, fmt.Errorf("%w: envelope ciphertext: %v", ErrMalformed, err)
 		}
@@ -211,8 +213,23 @@ func Parse(raw, sig []byte) (Entry, error) {
 	return e, nil
 }
 
-// X25519KeySize is the length of a raw X25519 public key.
-const X25519KeySize = 32
+// EnvelopeSize is the length of every envelope's hpke_ciphertext: X-Wing's
+// enc (1120 bytes), then K_e (32) sealed with AES-256-GCM (16-byte tag)
+// (E2EE §5).
+const EnvelopeSize = 1120 + 32 + 16
+
+// decodeAgree decodes an agreement key: an X-Wing public key that passes
+// httpx.IsAgreeKey, as clients require too.
+func decodeAgree(s string) ([]byte, error) {
+	b, err := decodeFixed(s, httpx.AgreeKeySize)
+	if err != nil {
+		return nil, err
+	}
+	if !httpx.IsAgreeKey(b) {
+		return nil, fmt.Errorf("not an X-Wing public key")
+	}
+	return b, nil
+}
 
 // requireCanonical rejects raw unless it is byte-for-byte the canonical
 // encoding of w. This one comparison rejects case-variant and duplicate

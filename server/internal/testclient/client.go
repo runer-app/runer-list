@@ -11,10 +11,15 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
+	"strconv"
 
 	"runer-api/internal/auth"
 	"runer-api/internal/limits"
+	"runer-api/internal/server"
 )
+
+// protocolLevel is sent on every request and the upgrade, as an app does.
+var protocolLevel = strconv.Itoa(server.ProtocolLevel)
 
 // Client drives a real server over HTTP exactly as a real client would:
 // no direct DB or in-process shortcuts.
@@ -111,6 +116,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(server.ProtocolHeader, protocolLevel)
 	if c.Origin != "" {
 		req.Header.Set("Origin", c.Origin)
 	}

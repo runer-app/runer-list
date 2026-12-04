@@ -150,7 +150,7 @@ func TestLinkInviteClosedByUninviteOrNewEpoch(t *testing.T) {
 	_, err = alice.AppendLog(ctx, l.ID, testclient.GroupEntry{
 		V: 1, Group: l.ID, Seq: l.HeadSeq + 1, Prev: l.HeadHash, Type: "rotate",
 		Author: b64pub(alice), Epoch: l.Epoch + 1,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}},
 		KeyChain:  "a2M", Ts: time.Now().UnixMilli(),
 	})
 	require.NoError(t, err)

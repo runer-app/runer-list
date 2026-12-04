@@ -42,7 +42,7 @@ func TestFutureTimestampRejected(t *testing.T) {
 	rotate := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "rotate",
 		Author: b64pub(alice), Epoch: ws.Epoch + 1,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}},
 		KeyChain:  "a2V5Y2hhaW4", Ts: future,
 	}
 	_, err = alice.AppendLog(ctx, ws.ID, rotate)
@@ -68,14 +68,29 @@ func TestBodyLimit(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 }
 
-// Identity_agree_pub must be a 32-byte X25519 key at signup.
-func TestAgreePubLengthChecked(t *testing.T) {
+// Identity_agree_pub must be a well-formed X-Wing public key at signup: the
+// right length, and an ML-KEM-768 half that passes FIPS 203's key check. A
+// 32-byte X25519 key, the old format, is refused.
+func TestAgreePubChecked(t *testing.T) {
 	baseURL, _ := newTestServer(t, auth.DefaultChallengeTTL)
 	ctx := context.Background()
 
-	bad := newClient(t, baseURL)
-	bad.Identity.AgreePub = make([]byte, 1000)
-	require.Error(t, bad.Signup(ctx, []byte("b")))
+	for name, mutate := range map[string]func(k []byte) []byte{
+		"too long":       func([]byte) []byte { return make([]byte, 1000) },
+		"x25519 only":    func(k []byte) []byte { return k[1184:] },
+		"one byte short": func(k []byte) []byte { return k[:len(k)-1] },
+		"bad ml-kem key": func(k []byte) []byte {
+			k = bytes.Clone(k)
+			k[0], k[1] = 0xff, k[1]|0x0f // first coefficient 0xfff, not below q = 3329
+			return k
+		},
+	} {
+		bad := newClient(t, baseURL)
+		bad.Identity.AgreePub = mutate(bad.Identity.AgreePub)
+		require.Error(t, bad.Signup(ctx, []byte("b")), name)
+	}
+	good := newClient(t, baseURL)
+	require.NoError(t, good.Signup(ctx, []byte("g")))
 }
 
 // ---- sync helpers ----
@@ -433,7 +448,7 @@ func inviteAdd(ws testclient.GroupView, owner, subjectClient *testclient.Client,
 	return testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "add",
 		Author: b64pub(owner), Subject: subject, SubjectAgree: subjectAgree, Epoch: ws.Epoch,
-		Envelopes:   []testclient.GroupEnvelope{{Recipient: subject, HPKECiphertext: "Y3Q"}},
+		Envelopes:   []testclient.GroupEnvelope{{Recipient: subject, HPKECiphertext: testclient.Ciphertext}},
 		InviteProof: b64raw(proof),
 		Ts:          time.Now().UnixMilli(),
 	}
@@ -543,7 +558,7 @@ func TestAppendTiedToCaller(t *testing.T) {
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "rotate",
 		Author: b64pub(alice), Epoch: ws.Epoch + 1,
 		Envelopes: []testclient.GroupEnvelope{
-			{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}, {Recipient: b64pub(bob), HPKECiphertext: "Y3Q"},
+			{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}, {Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext},
 		},
 		KeyChain: "a2V5Y2hhaW4", Ts: time.Now().UnixMilli(),
 	})
@@ -636,6 +651,7 @@ func TestOnlyConfiguredProxiesTrusted(t *testing.T) {
 		req.RemoteAddr = peer + ":40000"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", testOrigin)
+		req.Header.Set(server.ProtocolHeader, strconv.Itoa(server.ProtocolLevel))
 		req.Header.Set("X-Forwarded-For", xff)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
@@ -726,7 +742,7 @@ func TestAgreementKeysMustMatchAccounts(t *testing.T) {
 	_, err = alice.AppendLog(ctx, ws.ID, testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: ws.HeadSeq + 1, Prev: ws.HeadHash, Type: "add",
 		Author: b64pub(alice), Subject: b64pub(bob), SubjectAgree: mallory.AgreePub(), Epoch: ws.Epoch,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext}},
 		Ts:        time.Now().UnixMilli(),
 	})
 	requireAPIError(t, err, "bad_request")

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { PROTOCOL_LEVEL } from '../../src/account/account.js';
 import type { HttpResponse, Socket, Transport } from '../../src/platform/index.js';
 
 /**
@@ -154,7 +155,9 @@ export class MemoryServer {
     return {
       request: async (method, path, body) => {
         if (this.offline) throw new Error('offline');
-        return this.request(session, method, path, body as Record<string, string> | undefined);
+        const r = this.request(session, method, path, body as Record<string, string> | undefined);
+        // Like the real server, every response names its protocol level.
+        return { ...r, headers: { ...r.headers, 'runer-protocol': String(PROTOCOL_LEVEL) } };
       },
       openSocket: async () => {
         if (this.offline || session.account === undefined) throw new Error(this.offline ? 'offline' : 'unauthenticated');

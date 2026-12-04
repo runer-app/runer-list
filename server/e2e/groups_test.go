@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -40,7 +41,7 @@ func TestListLifecycle(t *testing.T) {
 	add := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: 1, Prev: ws.HeadHash, Type: "add",
 		Author: b64pub(alice), Subject: b64pub(bob), SubjectAgree: bob.AgreePub(), Epoch: 0,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext}},
 		Ts:        time.Now().UnixMilli(),
 	}
 	ws, err = alice.AppendLog(ctx, ws.ID, add)
@@ -60,7 +61,7 @@ func TestListLifecycle(t *testing.T) {
 	remove := testclient.GroupEntry{
 		V: 1, Group: ws.ID, Seq: 2, Prev: ws.HeadHash, Type: "remove",
 		Author: b64pub(alice), Subject: b64pub(bob), Epoch: 1,
-		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: "Y3Q"}},
+		Envelopes: []testclient.GroupEnvelope{{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}},
 		KeyChain:  "a2V5Y2hhaW4",
 		Ts:        time.Now().UnixMilli(),
 	}
@@ -218,12 +219,14 @@ func fixtureClient(t *testing.T, baseURL, label string) *testclient.Client {
 	t.Helper()
 	id, err := testclient.NewIdentity()
 	require.NoError(t, err)
-	seed := sha256.Sum256([]byte("grouplog-fixture:" + label))
-	priv := ed25519.NewKeyFromSeed(seed[:])
+	signSeed := sha256.Sum256([]byte("grouplog-fixture:" + label))
+	priv := ed25519.NewKeyFromSeed(signSeed[:])
 	id.SignPub = priv.Public().(ed25519.PublicKey)
 	id.SignPriv = priv
-	agree := sha256.Sum256([]byte("grouplog-fixture-agree:" + label)) // fixtures_gen_test.go's agreeKey
-	id.AgreePub = agree[:]
+	seed := sha256.Sum256([]byte("grouplog-fixture-agree:" + label)) // fixtures_gen_test.go's agreeKey
+	agree, err := hpke.MLKEM768X25519().NewPrivateKey(seed[:])
+	require.NoError(t, err)
+	id.AgreePriv, id.AgreePub = agree, agree.PublicKey().Bytes()
 	c, err := testclient.New(baseURL, testOrigin, id)
 	require.NoError(t, err)
 	return c

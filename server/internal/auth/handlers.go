@@ -231,7 +231,7 @@ func (h *Handler) signup(c *echo.Context, authPub, nonce []byte, req loginReques
 	if err != nil {
 		return store.Account{}, ErrInvalidCredentials
 	}
-	identityAgreePub, err := httpx.DecodeKey(req.IdentityAgreePub, httpx.X25519KeySize)
+	identityAgreePub, err := httpx.DecodeAgreeKey(req.IdentityAgreePub)
 	if err != nil {
 		return store.Account{}, ErrInvalidCredentials
 	}
