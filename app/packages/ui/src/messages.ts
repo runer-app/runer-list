@@ -41,7 +41,6 @@ const en = {
   'welcome.name': 'Your name (optional)',
 
   'create.working': 'Creating your account…',
-  'create.step': 'Step {n} of {of}',
   'create.wordsTitle': 'Your account key',
   'create.wordsLead':
     'These 12 words are the only way into your account on a new device. Write them down on paper. If you lose them, nobody can get your lists back.',
@@ -49,14 +48,8 @@ const en = {
   'create.copied': 'Copied',
   'create.clipboard': 'Copied keys can end up in clipboard history',
   'create.wordsDone': 'I’ve written them down',
-  'create.wordsNext': 'Next, we’ll check three of them.',
-  'create.confirmTitle': 'Check your key',
-  'create.confirmLead': 'Type words {a}, {b} and {c} from what you wrote down.',
-  'create.confirmWord': 'Word {n}',
-  'create.confirmRight': 'Correct',
-  'create.confirmWrong': 'That doesn’t match',
-  'create.confirmBack': 'Show my words again',
-  'create.confirmDone': 'Open {product}',
+  'create.saved': 'I’ve saved my key somewhere safe',
+  'create.open': 'Open {product}',
 
   'signIn.title': 'Sign in',
   'signIn.lead': 'Type your 12-word account key, in order, with a space between the words.',

@@ -1,34 +1,19 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { t } from '../messages.js';
   import Logo from './Logo.svelte';
 
   /**
-   * A signed-out screen: one centred column. A top bar with the small logo
-   * (and `step` of `steps` while creating an account), unless the screen
-   * shows its own large logo (`header={false}`); `footer` sits at the bottom.
+   * A signed-out screen: one centred column. A top bar with the small logo,
+   * unless the screen shows its own large logo (`header={false}`); `footer`
+   * sits at the bottom.
    */
-  let {
-    children,
-    header = true,
-    step,
-    steps = 2,
-    footer,
-  }: { children: Snippet; header?: boolean; step?: number; steps?: number; footer?: Snippet } = $props();
+  let { children, header = true, footer }: { children: Snippet; header?: boolean; footer?: Snippet } = $props();
 </script>
 
 <div class="screen">
   {#if header}
     <header>
       <Logo size={17} />
-      {#if step !== undefined}
-        <span class="step">
-          {t('create.step', { n: step, of: steps })}
-          <span class="dashes" aria-hidden="true">
-            {#each { length: steps } as _, i (i)}<span class:done={i < step}></span>{/each}
-          </span>
-        </span>
-      {/if}
     </header>
   {/if}
   <main class:pad={header}>
@@ -54,26 +39,6 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-  }
-  .step {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--text-muted);
-    font-size: 13px;
-  }
-  .dashes {
-    display: flex;
-    gap: 4px;
-  }
-  .dashes span {
-    width: 18px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--border);
-  }
-  .dashes span.done {
-    background: var(--accent);
   }
   main {
     flex: 1;

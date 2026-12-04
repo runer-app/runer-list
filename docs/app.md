@@ -360,7 +360,7 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 | Screen | Requirements |
 |---|---|
 | Welcome | Create account / Sign in; a self-hosted URL behind a small link |
-| Create account | Show the 12-word account key once, confirm 3 of its words. Creates the Inbox |
+| Create account | Show the 12-word account key once; the user confirms they have saved it. Creates the Inbox |
 | Sign in | The account key with BIP-39 autocomplete; checksum checked before any request |
 | Today | Start screen: capture field (to Inbox) and My tasks across lists |
 | Inbox, List | The page of tasks and text; members line; offline indicator; never blocks on the network |

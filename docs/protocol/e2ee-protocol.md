@@ -48,7 +48,7 @@
 
 ## 3.1 The Account Key
 
-Signup generates an Account Key and shows it once; the user re-enters three random words to confirm. Signing in anywhere means typing the 12 words.
+Signup generates an Account Key and shows it once; the user confirms they have saved it. Signing in anywhere means typing the 12 words.
 
 Format: 128 random bits as 12 BIP-39 English words. The checksum catches typos before any request. The entropy is used directly as HKDF input; BIP-39's PBKDF2 seed step is not used.
 

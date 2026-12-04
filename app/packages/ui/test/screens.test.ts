@@ -863,14 +863,8 @@ describe('sharing', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Create account' }));
     await fireEvent.input(await screen.findByRole('textbox', { name: 'Your name (optional)' }), { target: { value: 'Robert' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
-    const words = within(await screen.findByRole('list', { name: 'Your account key' }))
-      .getAllByRole('listitem')
-      .map((li) => li.querySelector('.word')!.textContent!);
-    await fireEvent.click(screen.getByRole('button', { name: 'I’ve written them down' }));
-    for (const [k, input] of (screen.getAllByRole('textbox') as HTMLInputElement[]).entries()) {
-      const n = Number(screen.getAllByText(/^Word \d+$/)[k]!.textContent!.replace('Word ', ''));
-      await fireEvent.input(input, { target: { value: words[n - 1] } });
-    }
+    await screen.findByRole('list', { name: 'Your account key' });
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve saved my key somewhere safe' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Open Runer' }));
 
     expect(await screen.findByRole('heading', { name: 'Groceries' })).toBeTruthy();

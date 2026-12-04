@@ -81,22 +81,11 @@ describe('the app', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
     expect(clip).toBe(words.join(' '));
 
-    await fireEvent.click(screen.getByRole('button', { name: 'I’ve written them down' }));
-    // A wrong answer is marked once the field is left, and the button stays off until all three are right.
-    const inputs = () => screen.getAllByRole('textbox') as HTMLInputElement[];
-    const open = () => screen.getByRole('button', { name: 'Open Runer' }) as HTMLButtonElement;
-    for (const input of inputs()) {
-      await fireEvent.input(input, { target: { value: 'wrong' } });
-      await fireEvent.blur(input);
-    }
-    expect(inputs()[0]!.getAttribute('aria-invalid')).toBe('true');
-    expect(open().disabled).toBe(true);
-    for (const [k, input] of inputs().entries()) {
-      const n = Number(screen.getAllByText(/^Word \d+$/)[k]!.textContent!.replace('Word ', ''));
-      await fireEvent.input(input, { target: { value: words[n - 1] } });
-    }
-    expect(screen.getAllByRole('img', { name: 'Correct' })).toHaveLength(3);
-    await fireEvent.click(open());
+    // The button opens the app only once the key is marked saved.
+    const open = screen.getByRole('button', { name: 'Open Runer' }) as HTMLButtonElement;
+    expect(open.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve saved my key somewhere safe' }));
+    await fireEvent.click(open);
 
     expect(await screen.findByRole('heading', { name: 'Today' })).toBeTruthy();
     const capture = screen.getByRole('textbox', { name: 'Add a task for today' });
