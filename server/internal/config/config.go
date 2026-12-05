@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -46,6 +47,10 @@ type Config struct {
 	// of the server update that brought device ids make no new-device
 	// notice, since every existing device gets its first id then.
 	NewDeviceNoticeGraceDays int
+	// AppleAppID, `<Team ID>.<bundle id>`, is the iOS app that may open
+	// this server's invite links as universal links. Empty: no
+	// apple-app-site-association file is served.
+	AppleAppID string
 }
 
 // DefaultNewDeviceNoticeGraceDays is NEW_DEVICE_NOTICE_GRACE_DAYS unset.
@@ -61,13 +66,15 @@ const (
 // Load reads configuration from the environment. Required: DATABASE_URL,
 // ORIGIN, PUBLIC_URL. Optional: LISTEN_ADDR (default ":8080"),
 // TRUSTED_PROXIES (comma-separated CIDRs, default none),
-// NEW_DEVICE_NOTICE_GRACE_DAYS (default 14), and the limits below (docs/self-hosting.md).
+// NEW_DEVICE_NOTICE_GRACE_DAYS (default 14), APPLE_APP_ID (default none) and
+// the limits below (docs/self-hosting.md).
 func Load() (Config, error) {
 	cfg := Config{
 		ListenAddr:  envOr("LISTEN_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		Origin:      os.Getenv("ORIGIN"),
 		PublicURL:   strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+		AppleAppID:  os.Getenv("APPLE_APP_ID"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
@@ -77,6 +84,9 @@ func Load() (Config, error) {
 	}
 	if cfg.PublicURL == "" {
 		return Config{}, fmt.Errorf("PUBLIC_URL is required")
+	}
+	if cfg.AppleAppID != "" && !appleAppID.MatchString(cfg.AppleAppID) {
+		return Config{}, fmt.Errorf("APPLE_APP_ID must be <Team ID>.<bundle id>, e.g. ABCDE12345.com.example.app")
 	}
 	proxies, err := ParseCIDRs(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -111,6 +121,10 @@ func Load() (Config, error) {
 	}
 	return cfg, nil
 }
+
+// appleAppID is `<Team ID>.<bundle id>`: a 10-character Team ID, then a
+// reverse-DNS bundle id.
+var appleAppID = regexp.MustCompile(`^[A-Z0-9]{10}\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
 // intEnv reads an optional integer in [min, max]; unset is 0 (the default).
 func intEnv(name string, min, max int) (int, error) {

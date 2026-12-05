@@ -6,10 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"runer-api/internal/auth"
+	"runer-api/internal/server"
 	"runer-api/internal/testclient"
 
 	"github.com/stretchr/testify/require"
@@ -226,4 +229,19 @@ func epochAt(t *testing.T, log []testclient.LogEntryView) int64 {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &e))
 	return e.Epoch
+}
+
+// The apple-app-site-association file is served only when APPLE_APP_ID is set.
+func TestAppSiteAssociationOnlyWhenConfigured(t *testing.T) {
+	_, pool := newTestServer(t, auth.DefaultChallengeTTL)
+	get := func(appID string) *httptest.ResponseRecorder {
+		e := newServer(t, pool, server.Options{Origin: testOrigin, PublicURL: "http://unused", AppleAppID: appID})
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/apple-app-site-association", nil))
+		return rec
+	}
+	require.Equal(t, http.StatusNotFound, get("").Code)
+	rec := get("GA2VD8932H.app.runer.list")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"appIDs":["GA2VD8932H.app.runer.list"]`)
 }

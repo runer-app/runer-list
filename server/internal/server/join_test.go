@@ -25,3 +25,14 @@ func TestJoinPageHandsTheFragmentToTheApp(t *testing.T) {
 	require.Contains(t, csp, "script-src '"+cspHash(joinScript)+"'")
 	require.NotContains(t, csp, "unsafe-inline")
 }
+
+func TestAppSiteAssociationNamesTheAppForJoin(t *testing.T) {
+	e := echo.New()
+	e.GET("/.well-known/apple-app-site-association", appSiteAssociation("GA2VD8932H.app.runer.list"))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/apple-app-site-association", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json"))
+	require.JSONEq(t, `{"applinks":{"details":[{"appIDs":["GA2VD8932H.app.runer.list"],"components":[{"/":"/join"}]}]}}`, rec.Body.String())
+}

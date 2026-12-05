@@ -52,6 +52,10 @@ type Options struct {
 	// a new device makes no notice; zero means none. Production passes
 	// config's NEW_DEVICE_NOTICE_GRACE_DAYS.
 	DeviceNoticeGrace time.Duration
+	// AppleAppID is the iOS app (`<Team ID>.<bundle id>`) that may open
+	// /join links as universal links; empty serves no
+	// apple-app-site-association file.
+	AppleAppID string
 	// MinProtocolLevel is the lowest protocol level /v1 accepts; zero means
 	// the MinProtocolLevel constant. Only tests change it.
 	MinProtocolLevel int
@@ -155,6 +159,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*echo.Echo, err
 	})
 
 	e.GET("/join", joinHandler)
+	if opts.AppleAppID != "" {
+		e.GET("/.well-known/apple-app-site-association", appSiteAssociation(opts.AppleAppID))
+	}
 
 	v1 := e.Group("/v1")
 	v1.Use(auth.RequireOrigin(origin))

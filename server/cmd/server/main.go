@@ -64,6 +64,7 @@ func run() error {
 		Limits: lim, InviteReadsPerIPPerMinute: cfg.InviteReadsPerIPPerMinute,
 		Plan: plan, SyncWritesPerAccountPerMinute: syncWrites,
 		DeviceNoticeGrace: time.Duration(cfg.NewDeviceNoticeGraceDays) * 24 * time.Hour,
+		AppleAppID:        cfg.AppleAppID,
 	})
 	if err != nil {
 		return err

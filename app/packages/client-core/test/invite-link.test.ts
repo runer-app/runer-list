@@ -21,6 +21,13 @@ describe('invite links', () => {
     expect(parseInviteLink(`runer://other?host=runer.test#${s}`)).toBeNull();
   });
 
+  test('a universal link reaches the app as the https link and joins the same as its runer:// handover', () => {
+    const https = `https://api.runer.app/join#${s}`;
+    const handover = `runer://join?host=${encodeURIComponent('https://api.runer.app')}#${s}`;
+    expect(parseInviteLink(https)).toEqual({ server: 'https://api.runer.app', secret });
+    expect(parseInviteLink(https)).toEqual(parseInviteLink(handover));
+  });
+
   test('anything else is not a link', () => {
     for (const bad of [
       'not a url',

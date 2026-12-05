@@ -69,6 +69,16 @@
             "runer"
           ],
           "appLink": false
+        },
+        {
+          "scheme": [
+            "https"
+          ],
+          "host": "api.runer.app",
+          "pathPrefix": [
+            "/join"
+          ],
+          "appLink": true
         }
       ]
     }

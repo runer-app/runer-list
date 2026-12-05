@@ -304,7 +304,7 @@ sequenceDiagram
 | `net` commands (`reqwest`, `tokio-tungstenite`, rustls with aws-lc-rs) | `Transport`. Own cookie jar per server origin, so the `Secure` cookie also reaches an `http://` dev server; in memory only |
 | `vault` commands | `runer-vault` on the keychain and its own SQLite file. Bytes cross IPC as base64url. Without a keychain every call fails with `Storage` and the UI says why |
 | `notify` commands | Desktop: the plugin shows notifications at once, so Rust keeps the schedule and fires each reminder while the app runs |
-| `tauri-plugin-deep-link` | `runer://join`, forwarded as the `runer://link` event; `links_initial` |
+| `tauri-plugin-deep-link` | `runer://join` and, on iOS, universal links to `/join`, forwarded as the `runer://link` event; `links_initial` |
 | `tauri-plugin-updater` | Desktop; registered only when the release workflow adds `plugins.updater`, so a local build never updates itself. Checked at start from Rust, which verifies the download's signature; macOS and Linux install it at once, Windows keeps it. The `runer://update-ready` event shows "Restart to update", and `update_restart` (refused until then) installs it on Windows and restarts. No other updater command reaches the webview |
 | `tauri-plugin-single-instance` | Desktop: a second launch hands over to the running app |
 | `tauri-plugin-opener` | Used only from Rust: `open_site` opens runer.app's privacy or support page, by name, so the webview can't pass a URL |
@@ -332,6 +332,7 @@ sequenceDiagram
 ### 6.3 Invite links
 
 - A link is `https://<server>/join#s`; the server's `/join` page hands it on as `runer://join?host=…#s`, the same on every platform. It can also be pasted where a list is added.
+- **On iOS**, links on `api.runer.app` open the app directly (universal links: `appLink` in `plugins.deep-link`, which writes the Associated Domains entitlement; the server serves the file when `APPLE_APP_ID` is set). Only domains in the app's entitlement can, so other servers go through `/join` and `runer://`. The app gets the https link itself and parses it like any other.
 - **The fragment never leaves the parser**: not to the server, logs or anywhere else (unit-tested).
 - **Links are shared by copying.** The app keeps no copy of the secret; "re-send" makes a new link.
 - **Joining needs an account on the link's server.** A link received while signed out waits until sign-up or sign-in. Join refuses a link for another server (`other-server`).

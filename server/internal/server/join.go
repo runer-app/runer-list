@@ -57,3 +57,22 @@ func joinHandler(c *echo.Context) error {
 	c.Response().Header().Set("Content-Security-Policy", joinCSP)
 	return c.HTML(http.StatusOK, joinPage)
 }
+
+// appSiteAssociation serves the apple-app-site-association file that lets
+// the iOS app open /join links directly (universal links). It only names
+// the app; the secret stays in the fragment, which iOS hands to the app.
+func appSiteAssociation(appID string) echo.HandlerFunc {
+	type component struct {
+		Path string `json:"/"`
+	}
+	type detail struct {
+		AppIDs     []string    `json:"appIDs"`
+		Components []component `json:"components"`
+	}
+	body := map[string]any{"applinks": map[string]any{"details": []detail{{
+		AppIDs: []string{appID}, Components: []component{{Path: "/join"}},
+	}}}}
+	return func(c *echo.Context) error {
+		return c.JSON(http.StatusOK, body)
+	}
+}

@@ -52,3 +52,21 @@ func TestLimitsParseAndBound(t *testing.T) {
 		})
 	}
 }
+
+func TestAppleAppID(t *testing.T) {
+	setRequired(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Empty(t, cfg.AppleAppID)
+
+	t.Setenv("APPLE_APP_ID", "GA2VD8932H.app.runer.list")
+	cfg, err = Load()
+	require.NoError(t, err)
+	require.Equal(t, "GA2VD8932H.app.runer.list", cfg.AppleAppID)
+
+	for _, bad := range []string{"GA2VD8932H", "app.runer.list", "GA2VD8932H.app", "ga2vd8932h.app.runer.list", "GA2VD8932H.app.runer.list\n"} {
+		t.Setenv("APPLE_APP_ID", bad)
+		_, err = Load()
+		require.Error(t, err, bad)
+	}
+}
