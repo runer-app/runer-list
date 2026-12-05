@@ -91,6 +91,7 @@
       openSite={shell.openSite}
       reportProblem={shell.reportProblem}
       update={updateReady ? shell.update : undefined}
+      onReminder={shell.onReminder}
       version={shell.version}
       signedOut={() => {
         pendingLink = null;

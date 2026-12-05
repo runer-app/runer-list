@@ -36,6 +36,7 @@
     openSite,
     reportProblem,
     update,
+    onReminder,
     version,
   }: {
     core: ClientCore;
@@ -52,9 +53,13 @@
     reportProblem?: Shell['reportProblem'];
     /** A downloaded update, ready for a restart. */
     update?: AppUpdate | undefined;
+    onReminder?: Shell['onReminder'];
     /** The app's version, under Settings. */
     version?: string | undefined;
   } = $props();
+
+  let due = $state<{ title: string; body?: string | null } | null>(null);
+  onMount(() => onReminder?.((r) => (due = r)));
 
   let view = $state<View>({ name: 'today' });
   /** The task open in the side panel, beside whatever page is showing. */
@@ -213,6 +218,12 @@
   <p class="sync" class:off={status !== ''} role="status"><span class="dot" aria-hidden="true"></span>{status || t('app.synced')}</p>
 
   <main>
+    {#if due}
+      <div class="due" role="alert">
+        <span><strong>{due.title}</strong>{#if due.body} · {due.body}{/if}</span>
+        <button onclick={() => (due = null)}>{t('notice.dismiss')}</button>
+      </div>
+    {/if}
     {#if warnings.length > 0 && view.name !== 'warnings'}
       <WarningBanner count={warnings.length} open={() => go({ name: 'warnings' })} />
     {/if}
@@ -260,6 +271,30 @@
 {/if}
 
 <style>
+  .due {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 20px;
+    padding: 6px 6px 6px 14px;
+    min-height: 32px;
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    background: var(--bg-sidebar);
+    font-size: 13px;
+  }
+  .due span {
+    flex: 1;
+  }
+  .due button {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 13px;
+    cursor: pointer;
+  }
   .app {
     --sidebar: 244px;
     display: grid;

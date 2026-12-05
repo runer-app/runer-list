@@ -25,6 +25,8 @@ export interface Shell {
   reportProblem?: () => Promise<void>;
   /** Desktop builds with an update feed: an update was downloaded, and restarting runs it. */
   update?: AppUpdate;
+  /** Desktop: a reminder came due while the window is focused. The text is the notification's (no title with reminder privacy on). */
+  onReminder?: (cb: (r: { title: string; body?: string | null }) => void) => () => void;
 }
 
 export interface AppUpdate {

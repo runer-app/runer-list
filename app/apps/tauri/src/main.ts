@@ -60,6 +60,10 @@ const shell: Shell = {
     onReady: (cb) => void tauriIpc.listen('runer://update-ready', cb),
     restart: () => tauriIpc.invoke<void>('update_restart'),
   },
+  onReminder: (cb) => {
+    const off = tauriIpc.listen<{ title: string; body?: string | null }>('runer://reminder', cb);
+    return () => void off.then((f) => f());
+  },
   openSite: (page) => tauriIpc.invoke<void>('open_site', { page }),
   reportProblem: () => tauriIpc.invoke<void>('report_problem'),
   debugLog: { read: () => tauriIpc.invoke<string>('debug_log_read'), clear: clearLog },

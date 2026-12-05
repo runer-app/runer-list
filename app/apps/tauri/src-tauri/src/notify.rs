@@ -12,6 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
+/// Emitted to the webview when a reminder comes due while the window is focused.
+#[cfg(desktop)]
+const DUE_EVENT: &str = "runer://reminder";
+
 /// Desktop: the task that shows the reminders when they're due.
 #[cfg(desktop)]
 #[derive(Default)]
@@ -140,7 +144,7 @@ pub async fn notify_replace_all<R: Runtime>(
     mut reminders: Vec<Reminder>,
 ) -> Result<()> {
     use std::time::Duration;
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
     let received = reminders.len();
     reminders.retain(|r| r.at > now_ms());
     log_received(received, reminders.len());
@@ -154,6 +158,11 @@ pub async fn notify_replace_all<R: Runtime>(
             tokio::time::sleep(Duration::from_millis(r.at.saturating_sub(now_ms()))).await;
             let late = now_ms().saturating_sub(r.at);
             let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+            // The window is in front, where macOS may keep the notification in Notification Center: show it in the app too.
+            // The text is the notification's, so with reminder privacy on it holds no task title.
+            if focused {
+                let _ = app.emit(DUE_EVENT, serde_json::json!({ "title": r.title, "body": r.body }));
+            }
             let mut n = app.notification().builder().title(r.title);
             if let Some(b) = r.body {
                 n = n.body(b);

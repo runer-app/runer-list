@@ -52,6 +52,18 @@ describe('the app', () => {
     expect(await screen.findByText(/couldn’t be installed/)).toBeTruthy();
   });
 
+  test('a reminder that comes due shows a banner that can be dismissed', async () => {
+    const p = createMemoryPlatform({ transport: new MemoryServer().transport() });
+    await (await ClientCore.signUp(p, SERVER, '', OPTS)).core.stop();
+    let due: (r: { title: string }) => void = () => {};
+    render(App, { shell: { ...shellOn(p), onReminder: (cb) => ((due = cb), () => {}) } });
+    await screen.findByRole('navigation');
+    due({ title: 'Reminder' });
+    expect((await screen.findByRole('alert')).textContent).toContain('Reminder');
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('Welcome → create account → 12 words → confirm 3 → Today → capture → restart → still there', async () => {
     const server = new MemoryServer();
     const p = createMemoryPlatform({ transport: server.transport() });
