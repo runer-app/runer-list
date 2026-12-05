@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,9 @@ const notifyChannel = "runer_sync"
 // listenerAppName names each instance's listening connection in
 // pg_stat_activity.
 const listenerAppName = "runer-listener"
+
+// probeTimeout is how long start waits for its own probe.
+const probeTimeout = 5 * time.Second
 
 // maxNotifyPayload keeps a payload under PostgreSQL's 8000-byte limit. An
 // update too large to carry inline is read back from list_updates.
@@ -101,9 +106,49 @@ func (r *relay) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := r.probe(ctx, conn); err != nil {
+		_ = conn.Close(context.Background())
+		return err
+	}
 	r.hub.setListening(true)
 	go r.run(ctx, conn)
 	return nil
+}
+
+// probe checks that notifications reach conn: it listens on a channel only
+// this instance uses, notifies it from a pool connection like a writer
+// would, and waits for it. A pooler in transaction mode accepts LISTEN but
+// never delivers. Run once at startup: DATABASE_URL doesn't change while
+// the server runs. Anything heard meanwhile on notifyChannel is dropped;
+// no socket is open yet.
+func (r *relay) probe(ctx context.Context, conn *pgx.Conn) error {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	ch := "runer_probe_" + hex.EncodeToString(b[:])
+	if _, err := conn.Exec(ctx, `LISTEN `+ch); err != nil {
+		return fmt.Errorf("listen probe: %w", err)
+	}
+	if _, err := r.pool.Exec(ctx, `SELECT pg_notify($1, '')`, ch); err != nil {
+		return fmt.Errorf("send probe: %w", err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	for {
+		n, err := conn.WaitForNotification(wctx)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errors.New("PostgreSQL did not deliver a LISTEN/NOTIFY probe within " + probeTimeout.String() +
+					": DATABASE_URL likely goes through a connection pooler in transaction mode, which can't carry LISTEN; " +
+					"use a direct or session-mode connection (see docs/self-hosting.md)")
+			}
+			return fmt.Errorf("wait for probe: %w", err)
+		}
+		if n.Channel == ch {
+			return nil
+		}
+	}
 }
 
 func (r *relay) listen(ctx context.Context) (*pgx.Conn, error) {
