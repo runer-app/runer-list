@@ -1,0 +1,86 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "runer",
+  "version": "0.5.1",
+  "identifier": "app.runer.list",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Runer",
+        "width": 1024,
+        "height": 720,
+        "minWidth": 360,
+        "minHeight": 480,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 20, "y": 22 }
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "img-src": "'self' data:",
+        "font-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "iOS": { "developmentTeam": "GA2VD8932H" },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "files": { "Resources/Assets.car": "icons/Assets.car" },
+      "infoPlist": "icons/Info.plist"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "runer"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "runer"
+          ],
+          "appLink": false
+        },
+        {
+          "scheme": [
+            "https"
+          ],
+          "host": "api.runer.app",
+          "pathPrefix": [
+            "/join"
+          ],
+          "appLink": true
+        }
+      ]
+    }
+  }
+}
