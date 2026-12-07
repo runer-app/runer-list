@@ -57,6 +57,8 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // `lib.rs` reads it with `option_env!`, to name the default server in a problem report.
+    println!("cargo:rerun-if-env-changed=VITE_RUNER_SERVER");
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )

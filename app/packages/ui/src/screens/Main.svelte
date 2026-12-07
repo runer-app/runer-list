@@ -38,6 +38,7 @@
     update,
     onReminder,
     version,
+    defaultServer,
   }: {
     core: ClientCore;
     /** The account is gone from this device (sign-out); back to Welcome. */
@@ -56,6 +57,8 @@
     onReminder?: Shell['onReminder'];
     /** The app's version, under Settings. */
     version?: string | undefined;
+    /** The server this build signs up on, named "Runer" under Settings. */
+    defaultServer?: string | undefined;
   } = $props();
 
   let due = $state<{ title: string; body?: string | null } | null>(null);
@@ -252,7 +255,7 @@
         />
       {/key}
     {:else if view.name === 'settings'}
-      <Settings {core} {signedOut} {debugLog} {openSite} {reportProblem} {version} help={() => go({ name: 'help' })} />
+      <Settings {core} {signedOut} {debugLog} {openSite} {reportProblem} {version} {defaultServer} help={() => go({ name: 'help' })} />
     {:else if view.name === 'help'}
       <Help back={() => go({ name: 'settings' })} />
     {:else}

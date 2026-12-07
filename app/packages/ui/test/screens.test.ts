@@ -1253,7 +1253,7 @@ describe('settings', () => {
     cores.splice(cores.indexOf(core), 1);
   });
 
-  test('diagnostics: collapsed each time, the log read only on expanding, Copy and Clear and no more', async () => {
+  test('show log: collapsed each time, the log read only on opening, Copy and Clear and no more', async () => {
     server = new MemoryServer();
     const core = await person();
     let text = '1791460800000 sync: online\n1791460801000 reminders: planned 1\n';
@@ -1261,8 +1261,10 @@ describe('settings', () => {
     const clear = vi.fn(() => Promise.resolve(void (text = '')));
     render(Main, { core, signedOut: vi.fn(), debugLog: { read, clear } });
     await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
-    await screen.findByRole('heading', { name: 'Diagnostics' });
-    const details = () => screen.getByRole('heading', { name: 'Diagnostics' }).closest('details')!;
+    await screen.findByRole('heading', { name: 'Support' });
+    expect(screen.queryByRole('heading', { name: 'Diagnostics' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Help' })).toBeNull();
+    const details = () => screen.getByText('Show log').closest('details')!;
     expect(details().open).toBe(false);
     expect(read).not.toHaveBeenCalled();
 
@@ -1271,7 +1273,7 @@ describe('settings', () => {
     await waitFor(() => expect(details().querySelector('pre')!.textContent).toMatch(/planned 1[\s\S]*|online/));
     const shown = details().querySelector('pre')!.textContent;
     expect(shown.indexOf('planned')).toBeLessThan(shown.indexOf('online'));
-    expect(within(details()).getByText(/stays on this device/)).toBeTruthy();
+    expect(within(details()).getByText(/holds nothing you wrote/)).toBeTruthy();
     expect(within(details()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(details()).getByRole('button', { name: 'Copy' })).toBeTruthy();
 
@@ -1281,19 +1283,19 @@ describe('settings', () => {
 
     await fireEvent.click(nav().getByRole('button', { name: 'Today' }));
     await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
-    await screen.findByRole('heading', { name: 'Diagnostics' });
+    await screen.findByRole('heading', { name: 'Support' });
     expect(details().open).toBe(false);
   });
 
-  test('privacy and support: Settings names the page, the shell opens it', async () => {
+  test('support page and privacy: Settings names the page, the shell opens it', async () => {
     server = new MemoryServer();
     const core = await person();
     const openSite = vi.fn(() => Promise.resolve());
     render(Main, { core, signedOut: vi.fn(), openSite });
     await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Privacy' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Help and support' }));
-    expect(openSite.mock.calls).toEqual([['privacy'], ['support']]);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Support page' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Privacy' }));
+    expect(openSite.mock.calls).toEqual([['support'], ['privacy']]);
   });
 
   test('report a problem: Settings asks the shell, which names the address and text', async () => {
@@ -1304,12 +1306,42 @@ describe('settings', () => {
     await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Report a problem' }));
     expect(reportProblem).toHaveBeenCalledTimes(1);
-    // For those without a mail app: the address is shown, and Copy puts it on the clipboard.
+    // The mail app opened: no address shown.
+    await Promise.resolve();
+    expect(screen.queryByText('support@runer.app')).toBeNull();
+  });
+
+  test('report a problem without a mail app: the address is shown, and Copy puts it on the clipboard', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const reportProblem = vi.fn(() => Promise.reject(new Error('no mail app')));
+    render(Main, { core, signedOut: vi.fn(), reportProblem });
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Report a problem' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Couldn’t open your mail app\. Write to\s+support@runer\.app/);
+    expect(screen.queryByText('That didn’t work. Check your connection and try again.')).toBeNull();
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    expect(screen.getByText('support@runer.app')).toBeTruthy();
-    await fireEvent.click(screen.getByText('support@runer.app').closest('div')!.querySelector('button')!);
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Copy' }));
     expect(writeText).toHaveBeenCalledWith('support@runer.app');
+  });
+
+  test('advanced: the sync server is Runer on the default server and the host on another', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const { unmount } = render(Main, { core, signedOut: vi.fn(), defaultServer: `${core.server}/` });
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    const row = () => screen.getByText('Sync server').closest('div')!;
+    await screen.findByText('Sync server');
+    expect(within(row()).getByText('Runer')).toBeTruthy();
+    unmount();
+
+    render(Main, { core, signedOut: vi.fn(), defaultServer: 'https://elsewhere.example' });
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    await screen.findByText('Sync server');
+    expect(within(row()).queryByText('Runer')).toBeNull();
+    expect(within(row()).getByText(new URL(core.server).host)).toBeTruthy();
   });
 
   test('delete account: asked first, with what happens to the lists, then back to Welcome', async () => {

@@ -29,6 +29,11 @@ impl VaultState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The servers of the accounts kept on this device; none if the vault didn't open.
+    pub fn servers(&self) -> Vec<String> {
+        self.lock().as_ref().map(|v| v.accounts().into_iter().map(|a| a.server).collect()).unwrap_or_default()
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Vault) -> Result<T>) -> Result<T> {
         match &mut *self.lock() {
             Ok(v) => f(v),

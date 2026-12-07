@@ -311,7 +311,7 @@ sequenceDiagram
 
 **Lockdown.** The one capability (`capabilities/default.json`) grants the app's own commands and event listening; no plugin command, filesystem, shell or HTTP reaches the webview. CSP is `'self'` only, `connect-src` IPC only.
 
-**macOS window:** overlay title bar; the UI keeps `--titlebar` (36px, `apps/tauri/src/chrome.ts`) free and drags the window there.
+**Desktop window:** the app runs up to the window's top edge. macOS has an overlay title bar, with the traffic lights over the sidebar. Linux and Windows have no system title bar (`decorations: false` in `tauri.linux.conf.json` and `tauri.windows.conf.json`, which repeat the main window's settings because a merge replaces the window list; a test checks they match): the app draws minimize, maximize and close top right (`WindowControls.svelte`, through `Shell.windowControls`). The UI keeps `--titlebar` (36px, `apps/tauri/src/chrome.ts`) free, drags the window there, and a double-click maximizes.
 
 ### 6.2 Secret storage
 
@@ -368,7 +368,7 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 | Task detail | Done, title, description, date (with optional time), repeat (none, daily, weekly with its weekdays, monthly with its day, yearly; every n of them; stop), assignee (this list's members), list. A done task has no repeat row |
 | Share list | Owner only. Members, known contacts, link invite, pending invites (revoke), one "Show safety codes" line, remove ("keeps what they've already seen") |
 | Join | Shows the list and inviter's name from the package, then sign in or up, then join |
-| Settings | Show/change account key, notifications, links to runer.app's privacy and support pages, name, appearance, sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
+| Settings | Name, show/change account key, notifications, appearance, time format; Support: Report a problem, links to runer.app's support and privacy pages, and the device's log under Show log; Advanced: the sync server ("Runer" on the build's default server, otherwise its host), sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
 | Help | What can be typed, from the parser's own examples |
 | Security warnings | Banner and detail for every `SecurityWarning` (§3.3) |
 | New-device notice | Banner on every screen until dismissed (§5) |
@@ -429,7 +429,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 
 The vault store is a SQLite file written from Rust (memory in Node); TypeScript can't read or roll it back. Sign-out (`Sync.signOut`) deletes the account from the vault, all its `LocalStore` rows and its scheduled notifications, and empties the log.
 
-The log says what the app did, so a problem on someone's device can be read there: start, version and OS kind, foreground and background, sign-in and sign-out, the sync's connection and catch-up, updates, every step of a reminder, uncaught errors and panics. It stays on the device; nothing sends it, and Settings → Diagnostics shows it with Copy and Clear. It holds events, counts and durations. Content, list names, keys, invite ids and the account key never reach it; `debuglog.rs` replaces anything shaped like an id with a label that means something only within this log (`list-1`), errors are reduced to a code or fixed text (`logReason`), and reminder lines hold no title, list or absolute time.
+The log says what the app did, so a problem on someone's device can be read there: start, version and OS kind, foreground and background, sign-in and sign-out, the sync's connection and catch-up, updates, every step of a reminder, uncaught errors and panics. It stays on the device; Settings → Support → Show log shows it with Copy and Clear. Report a problem (`report_problem` in `lib.rs`) opens a mail draft to support with the app version, platform, sync server and the log's newest lines, read in Rust and trimmed so the `mailto:` link stays under 2,000 characters; the app sends nothing, the user sends the mail or not. When the mail app can't be opened, Settings shows the address with Copy. It holds events, counts and durations. Content, list names, keys, invite ids and the account key never reach it; `debuglog.rs` replaces anything shaped like an id with a label that means something only within this log (`list-1`), errors are reduced to a code or fixed text (`logReason`), and reminder lines hold no title, list or absolute time.
 
 ---
 

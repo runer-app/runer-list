@@ -8,7 +8,7 @@ import { createTauriPlatform, storedServers, tauriIpc } from '@runer/platform-ta
 import { App, startAppearance, t, type Shell } from '@runer/ui';
 import '@runer/ui/theme.css';
 import { mount } from 'svelte';
-import { setUpChrome } from './chrome.js';
+import { setUpChrome, windowControls } from './chrome.js';
 import { getVersion } from '@tauri-apps/api/app';
 
 /** Must equal the server's PUBLIC_URL. Set VITE_RUNER_SERVER at build time to change it. */
@@ -17,7 +17,7 @@ const DEFAULT_SERVER: string = import.meta.env['VITE_RUNER_SERVER'] ?? 'http://l
 // `tauri dev`, and debug builds (`make ios-phone`): the log also goes to the console.
 const debug = import.meta.env.DEV || import.meta.env['TAURI_ENV_DEBUG'] === 'true';
 
-/** To the device's log (Settings → Diagnostics). */
+/** To the device's log (Settings → Support → Show log). */
 function log(m: string): void {
   if (debug) console.warn(m);
   void tauriIpc.invoke('debug_log_append', { line: `web: ${m}` }).catch(() => undefined);
@@ -67,6 +67,7 @@ const shell: Shell = {
   openSite: (page) => tauriIpc.invoke<void>('open_site', { page }),
   reportProblem: () => tauriIpc.invoke<void>('report_problem'),
   debugLog: { read: () => tauriIpc.invoke<string>('debug_log_read'), clear: clearLog },
+  windowControls: windowControls(),
 };
 
 log(`page loaded (${document.visibilityState})`);

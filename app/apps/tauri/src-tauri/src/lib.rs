@@ -48,20 +48,86 @@ fn encode_mail(s: &str) -> String {
     out
 }
 
-/// The `mailto:` link of the support email, with the app version and platform in the body.
-fn report_problem_url(version: &str, platform: &str) -> String {
-    let body = format!(
-        "Describe the problem:\n\n\n---\nApp version: {version}\nPlatform: {platform}\n\nTo include the log, copy it under Settings \u{2192} Diagnostics and paste it here.\n"
-    );
-    format!("mailto:support@runer.app?subject={}&body={}", encode_mail("Problem with runer-list"), encode_mail(&body))
+/// The support address. Settings shows it too (`settings.supportAddress`) when the mail app can't be opened.
+const SUPPORT_ADDRESS: &str = "support@runer.app";
+
+/// A `mailto:` URL longer than this may be cut or refused by the mail app or the OS.
+const MAX_MAILTO: usize = 2000;
+
+/// The server this build signs up on, the Welcome screen's default (`VITE_RUNER_SERVER`, as for the webview).
+const DEFAULT_SERVER: Option<&str> = option_env!("VITE_RUNER_SERVER");
+
+/// "Runer" for this build's default server, otherwise its host (and port). Only the host, never a path.
+fn server_label(server: Option<&str>, default: Option<&str>) -> String {
+    let Some(server) = server else { return "none".into() };
+    let trim = |s: &str| s.trim().trim_end_matches('/').to_owned();
+    if default.is_some_and(|d| trim(d) == trim(server)) {
+        return "Runer".into();
+    }
+    match url::Url::parse(server.trim()) {
+        Ok(u) => match (u.host_str(), u.port()) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            (Some(host), None) => host.to_owned(),
+            _ => "unknown".into(),
+        },
+        Err(_) => "unknown".into(),
+    }
 }
 
-/// Opens the mail app with a draft to support. The webview names no address or
-/// text; nothing is sent until the user sends the mail.
+/// A log line (`<unix ms> <text>`) with its time in UTC: the app doesn't know the device's zone here.
+fn log_line_utc(line: &str) -> String {
+    let (ms, text) = line.split_once(' ').unwrap_or(("", line));
+    let at =
+        ms.parse::<i128>().ok().and_then(|ms| time::OffsetDateTime::from_unix_timestamp_nanos(ms * 1_000_000).ok());
+    match at {
+        Some(t) => format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {text}",
+            t.year(),
+            u8::from(t.month()),
+            t.day(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        ),
+        None => line.to_owned(),
+    }
+}
+
+/// The `mailto:` link of the support email: the app version, platform and sync server, then as many of the log's
+/// newest lines as keep the link within `MAX_MAILTO`.
+fn report_problem_url(version: &str, platform: &str, server: &str, log: &str) -> String {
+    let head = format!(
+        "mailto:{SUPPORT_ADDRESS}?subject={}&body={}",
+        encode_mail("Problem with runer-list"),
+        encode_mail(&format!(
+            "Describe the problem:\n\n\n---\nApp version: {version}\nPlatform: {platform}\nSync server: {server}\n"
+        ))
+    );
+    let log_head = encode_mail("\nLog, newest first (UTC):\n");
+    let mut lines = String::new();
+    for line in log.lines().rev().filter(|l| !l.is_empty()) {
+        let line = encode_mail(&format!("{}\n", log_line_utc(line)));
+        if head.len() + log_head.len() + lines.len() + line.len() > MAX_MAILTO {
+            break;
+        }
+        lines.push_str(&line);
+    }
+    if lines.is_empty() { head } else { head + &log_head + &lines }
+}
+
+/// Opens the mail app with a draft to support, with the version, platform, sync server and the log's newest lines.
+/// The webview names no address or text, and the log and server are read here; nothing is sent until the user sends
+/// the mail.
 #[tauri::command]
-fn report_problem(app: tauri::AppHandle) -> wire::Result<()> {
+async fn report_problem(app: tauri::AppHandle, vault: tauri::State<'_, vault::VaultState>) -> wire::Result<()> {
     use tauri_plugin_opener::OpenerExt;
-    let url = report_problem_url(&app.package_info().version.to_string(), std::env::consts::OS);
+    let server = vault.servers().into_iter().next();
+    let url = report_problem_url(
+        &app.package_info().version.to_string(),
+        std::env::consts::OS,
+        &server_label(server.as_deref(), DEFAULT_SERVER),
+        &debuglog::read(),
+    );
     app.opener().open_url(url, None::<&str>).map_err(|e| wire::Error::new("open", e.to_string()))
 }
 
@@ -225,21 +291,68 @@ pub fn run() {
 mod tests {
     use std::collections::BTreeSet;
 
-    /// Settings also shows the address (`settings.supportAddress`), for people without a mail app.
+    use super::{report_problem_url, server_label};
+
+    /// Settings shows the address when the mail app can't be opened (`settings.supportAddress`).
     #[test]
     fn the_address_shown_in_settings_is_the_one_mailed() {
         let messages = include_str!("../../../../packages/ui/src/messages.ts");
-        assert!(messages.contains("'settings.supportAddress': 'support@runer.app'"));
-        assert!(super::report_problem_url("1", "x").starts_with("mailto:support@runer.app?"));
+        assert!(messages.contains(&format!("'settings.supportAddress': '{}'", super::SUPPORT_ADDRESS)));
+        assert!(report_problem_url("1", "x", "Runer", "").starts_with("mailto:support@runer.app?"));
     }
 
     #[test]
-    fn report_problem_url_prefills_version_and_platform() {
-        let url = super::report_problem_url("1.2.3", "linux");
+    fn report_problem_url_prefills_version_platform_and_server() {
+        let url = report_problem_url("1.2.3", "linux", "Runer", "");
         assert!(url.starts_with("mailto:support@runer.app?subject="));
         assert!(url.contains("App%20version%3A%201.2.3"));
         assert!(url.contains("Platform%3A%20linux"));
+        assert!(url.contains("Sync%20server%3A%20Runer"));
+        assert!(!url.contains("Log"), "no log heading without a log");
         assert!(!url.contains(' ') && !url.contains('\n'));
+    }
+
+    #[test]
+    fn the_newest_log_lines_are_kept_within_the_limit() {
+        // 1 Jan 2025 00:00:00 UTC, one line a second.
+        let log: String = (0..500).map(|i| format!("{} sync: step {i}\n", 1_735_689_600_000_u64 + i * 1000)).collect();
+        let url = report_problem_url("1.2.3", "linux", "Runer", &log);
+        assert!(url.len() <= super::MAX_MAILTO, "{} characters", url.len());
+        assert!(url.len() > super::MAX_MAILTO - 100, "the room is used: {} characters", url.len());
+        assert!(url.contains("Log%2C%20newest%20first%20%28UTC%29"));
+        let newest = url.find("2025-01-01%2000%3A08%3A19%20sync%3A%20step%20499").expect("the newest line, in UTC");
+        let older = url.find("step%20498").expect("the one before it");
+        assert!(newest < older, "newest first");
+        assert!(!url.contains("step%200%0A"), "the oldest lines are left out");
+    }
+
+    #[test]
+    fn the_server_is_runer_on_the_default_and_the_host_elsewhere() {
+        let default = Some("https://api.runer.app");
+        assert_eq!(server_label(Some("https://api.runer.app/"), default), "Runer");
+        assert_eq!(server_label(Some("https://lists.example.org/base"), default), "lists.example.org");
+        assert_eq!(server_label(Some("http://localhost:8080"), default), "localhost:8080");
+        assert_eq!(server_label(Some("https://api.runer.app"), None), "api.runer.app");
+        assert_eq!(server_label(Some("not a url"), default), "unknown");
+        assert_eq!(server_label(None, default), "none");
+    }
+
+    /// Linux and Windows replace the window list (a JSON merge replaces arrays whole): their window must be the main
+    /// config's, without macOS's overlay title bar and with no system title bar (the app draws its own).
+    #[test]
+    fn linux_and_windows_have_the_same_window_without_a_title_bar() {
+        let window = |src: &str| -> serde_json::Value {
+            let config: serde_json::Value = serde_json::from_str(src).unwrap();
+            config["app"]["windows"][0].clone()
+        };
+        let mut expected = window(include_str!("../tauri.conf.json"));
+        let fields = expected.as_object_mut().unwrap();
+        for macos_only in ["titleBarStyle", "hiddenTitle", "trafficLightPosition"] {
+            assert!(fields.remove(macos_only).is_some(), "{macos_only} is no longer in tauri.conf.json");
+        }
+        fields.insert("decorations".into(), false.into());
+        assert_eq!(window(include_str!("../tauri.linux.conf.json")), expected, "tauri.linux.conf.json");
+        assert_eq!(window(include_str!("../tauri.windows.conf.json")), expected, "tauri.windows.conf.json");
     }
 
     /// A command is written in three places: the invoke handler above, `COMMANDS` in `build.rs` (which makes its

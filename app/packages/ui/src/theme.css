@@ -12,7 +12,7 @@
   /* Geist, bundled with the app (no font requests); Mono for key words, addresses and times. */
   --font: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
-  /* Room at the top for window controls drawn over the app (macOS overlay title bar), or the iOS status bar. The app entry sets it. */
+  /* Room at the top for window controls drawn over the app (macOS overlay title bar, the app's own on Linux and Windows), or the iOS status bar. The app entry sets it. */
   --titlebar: env(safe-area-inset-top, 0px);
 }
 

@@ -8,6 +8,7 @@
   import SignIn from './screens/SignIn.svelte';
   import Main from './screens/Main.svelte';
   import Problem from './screens/Problem.svelte';
+  import WindowControls from './components/WindowControls.svelte';
 
   let { shell }: { shell: Shell } = $props();
 
@@ -53,8 +54,9 @@
   }
 </script>
 
-<!-- The window is dragged by its top edge, where the title bar would be (macOS overlay title bar; the shell enables it). -->
+<!-- The window is dragged by its top edge, where the title bar would be (macOS overlay title bar, or none on Linux and Windows; the shell enables it). -->
 <div class="titlebar" data-tauri-drag-region aria-hidden="true"></div>
+{#if shell.windowControls}<WindowControls controls={shell.windowControls} />{/if}
 
 {#if screen.name === 'loading'}
   <p class="loading" aria-busy="true">{t('app.loading')}</p>
@@ -93,6 +95,7 @@
       update={updateReady ? shell.update : undefined}
       onReminder={shell.onReminder}
       version={shell.version}
+      defaultServer={shell.defaultServer}
       signedOut={() => {
         pendingLink = null;
         screen = { name: 'welcome' };

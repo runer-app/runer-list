@@ -1,5 +1,6 @@
 //! The device's log: timestamped lines in `debug.log` in the app's data
-//! directory, from Rust and the webview, shown under Settings → Diagnostics.
+//! directory, from Rust and the webview, shown under Settings → Support →
+//! Show log; Report a problem puts its newest lines in the mail draft.
 //! Every build writes it, to see what the app did while nobody watched. It
 //! stays on the device and is cleared on sign-out.
 //!
@@ -105,10 +106,14 @@ pub fn debug_log_append(line: String) {
 }
 
 /// The whole log.
-#[tauri::command]
-pub fn debug_log_read() -> String {
+pub fn read() -> String {
     let _guard = ids();
     FILE.get().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn debug_log_read() -> String {
+    read()
 }
 
 #[tauri::command]

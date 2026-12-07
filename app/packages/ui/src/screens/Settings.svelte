@@ -12,8 +12,8 @@
   /**
    * Settings, one section per row: what it is on the
    * left, the controls on the right. The account key,
-   * reminders and their privacy, the look, the time format, and the server and
-   * sign-out.
+   * reminders and their privacy, the look, the time format, support with the
+   * device's log, and the server and sign-out.
    */
   let {
     core,
@@ -23,6 +23,7 @@
     openSite,
     reportProblem,
     version,
+    defaultServer,
   }: {
     core: ClientCore;
     signedOut: () => void;
@@ -31,6 +32,8 @@
     openSite?: Shell['openSite'];
     reportProblem?: Shell['reportProblem'];
     version?: string | undefined;
+    /** The server this build signs up on: shown as "Runer" under Advanced. */
+    defaultServer?: string | undefined;
   } = $props();
 
   const settings = $derived(fromStore(core.settings));
@@ -44,6 +47,8 @@
     name = accountName.current;
   });
 
+  const sameServer = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
+  const onDefault = $derived(defaultServer !== undefined && sameServer(core.server, defaultServer));
   const server = $derived.by(() => {
     try {
       return new URL(core.server).host;
@@ -56,7 +61,7 @@
     void core.notificationPermission().then((p) => (permission = p), () => (permission = null));
   });
 
-  // The device's log, newest first, in local time. Read when Diagnostics is expanded.
+  // The device's log, newest first, in local time. Read when Show log is opened.
   let log = $state('');
   async function readLog() {
     const raw = (await debugLog?.read().catch(() => '')) ?? '';
@@ -70,6 +75,13 @@
         return `${when}  ${l.slice(l.indexOf(' ') + 1)}`;
       })
       .join('\n');
+  }
+
+  /** Set when the mail app couldn't be opened: the address is shown instead, to write to by hand. */
+  let noMailApp = $state(false);
+  function report(run: () => Promise<void>) {
+    noMailApp = false;
+    void run().catch(() => (noMailApp = true));
   }
 
   async function guard(fn: () => Promise<void>, message = t('settings.failed')) {
@@ -228,49 +240,51 @@
 </section>
 
 <section>
-  {@render about(t('settings.help'), t('settings.helpLead'))}
+  {@render about(t('settings.support'), t('settings.supportLead'))}
   <div class="stack">
     <div class="buttons">
-      <button class="small" onclick={help}>{t('settings.openHelp')}</button>
-      {#if openSite}
-        <button class="small" onclick={() => void openSite('privacy').catch(() => (error = t('settings.failed')))}>{t('settings.privacy')}</button>
-        <button class="small" onclick={() => void openSite('support').catch(() => (error = t('settings.failed')))}>{t('settings.support')}</button>
-      {/if}
       {#if reportProblem}
-        <button class="small" onclick={() => void reportProblem().catch(() => (error = t('settings.failed')))}>{t('settings.reportProblem')}</button>
+        <button class="small" onclick={() => report(reportProblem)}>{t('settings.reportProblem')}</button>
       {/if}
+      {#if openSite}
+        <button class="small" onclick={() => void openSite('support').catch(() => (error = t('settings.failed')))}>{t('settings.supportPage')}</button>
+        <button class="small" onclick={() => void openSite('privacy').catch(() => (error = t('settings.failed')))}>{t('settings.privacy')}</button>
+      {/if}
+      <!-- On a phone the tab bar has no Help: it is opened from here. -->
+      <button class="small phone-only" onclick={help}>{t('settings.openHelp')}</button>
     </div>
-    {#if reportProblem}
-      <div class="key compact">
-        <span class="muted address">{t('settings.supportAddressLead')} <span class="mono">{t('settings.supportAddress')}</span></span>
-        <button class="small" onclick={() => void navigator.clipboard.writeText(t('settings.supportAddress')).catch(() => undefined)}>{t('settings.diagnosticsCopy')}</button>
+    {#if noMailApp}
+      <div class="key compact" role="alert">
+        <span class="muted address">{t('settings.noMailApp')} <span class="mono">{t('settings.supportAddress')}</span></span>
+        <button class="small" onclick={() => void navigator.clipboard.writeText(t('settings.supportAddress')).catch(() => undefined)}>{t('settings.copy')}</button>
       </div>
+    {/if}
+    {#if debugLog}
+      <details ontoggle={(e) => e.currentTarget.open && void readLog()}>
+        <summary>{t('settings.showLog')}</summary>
+        <div class="stack">
+          <p class="muted">{t('settings.logLead')}</p>
+          <div class="buttons">
+            <button class="small" onclick={() => void navigator.clipboard.writeText(log).catch(() => undefined)}>{t('settings.copy')}</button>
+            <button class="small" onclick={() => void debugLog.clear().then(readLog)}>{t('settings.logClear')}</button>
+          </div>
+          <pre class="log">{log === '' ? t('settings.logEmpty') : log}</pre>
+        </div>
+      </details>
     {/if}
   </div>
 </section>
-
-{#if debugLog}
-  <section class="diagnostics">
-    <details ontoggle={(e) => e.currentTarget.open && void readLog()}>
-      <summary><h2>{t('settings.diagnostics')}</h2></summary>
-      <div class="stack">
-        <p class="muted">{t('settings.diagnosticsLead')}</p>
-        <div class="buttons">
-          <button class="small" onclick={() => void navigator.clipboard.writeText(log).catch(() => undefined)}>{t('settings.diagnosticsCopy')}</button>
-          <button class="small" onclick={() => void debugLog.clear().then(readLog)}>{t('settings.diagnosticsClear')}</button>
-        </div>
-        <pre class="log">{log === '' ? t('settings.diagnosticsEmpty') : log}</pre>
-      </div>
-    </details>
-  </section>
-{/if}
 
 <section class="last">
   {@render about(t('settings.advanced'))}
   <div>
     <div class="line">
       <span>{t('settings.serverLabel')}</span>
-      <span class="mono muted">{server}</span>
+      {#if onDefault}
+        <span class="muted">{t('settings.serverDefault')}</span>
+      {:else}
+        <span class="mono muted">{server}</span>
+      {/if}
     </div>
     {#if version}
       <div class="line">
@@ -363,21 +377,25 @@
     min-width: 0;
   }
   details {
-    grid-column: 1 / -1;
     min-width: 0;
   }
   summary {
+    width: fit-content;
+    font-size: 13px;
+    font-weight: 500;
     cursor: pointer;
-  }
-  summary h2 {
-    display: inline;
   }
   details[open] summary {
     margin-bottom: 14px;
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+  }
+  /* Help is in the sidebar, except on a phone (Main.svelte). */
+  .phone-only {
+    display: none;
   }
   .log {
     max-height: 420px;
@@ -658,6 +676,9 @@
     section {
       grid-template-columns: 1fr;
       row-gap: 14px;
+    }
+    .phone-only {
+      display: block;
     }
   }
 </style>

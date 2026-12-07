@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Runer",
+        "width": 1024,
+        "height": 720,
+        "minWidth": 360,
+        "minHeight": 480,
+        "decorations": false
+      }
+    ]
+  }
+}

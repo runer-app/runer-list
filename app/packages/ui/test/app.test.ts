@@ -37,6 +37,29 @@ function shellOn(platform: Platform): Shell {
 const offline: Transport = { request: () => Promise.reject(new Error('offline')), openSocket: () => Promise.reject(new Error('offline')) };
 
 describe('the app', () => {
+  test('its own title bar: minimize, maximize then restore, and close, on every screen', async () => {
+    let report: (maximized: boolean) => void = () => {};
+    const controls = {
+      minimize: vi.fn(() => Promise.resolve()),
+      toggleMaximize: vi.fn(() => Promise.resolve(report(true))),
+      close: vi.fn(() => Promise.resolve()),
+      onMaximized: (cb: (m: boolean) => void) => ((report = cb), cb(false), () => {}),
+    };
+    render(App, { shell: { ...shellOn(createMemoryPlatform({ transport: new MemoryServer().transport() })), windowControls: controls } });
+    await screen.findByRole('button', { name: 'Minimize' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
+    expect(await screen.findByRole('button', { name: 'Restore' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect([controls.minimize, controls.toggleMaximize, controls.close].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+
+  test('no title bar buttons where the system draws them', async () => {
+    render(App, { shell: shellOn(createMemoryPlatform({ transport: new MemoryServer().transport() })) });
+    await waitFor(() => expect(screen.queryByText('Opening…')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Minimize' })).toBeNull();
+  });
+
   test('a downloaded update offers "Restart to update"; an install that fails says so', async () => {
     const p = createMemoryPlatform({ transport: new MemoryServer().transport() });
     await (await ClientCore.signUp(p, SERVER, '', OPTS)).core.stop();

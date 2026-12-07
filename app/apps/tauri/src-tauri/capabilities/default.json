@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: the app's own commands, the core event and channel plumbing, and dragging the window by its title-bar area, asking for the app's version, and opening runer.app's privacy and support pages, and opening a prefilled email to support. No plugin commands, no filesystem, no shell.",
+  "description": "The main window: the app's own commands, the core event and channel plumbing, and dragging the window by its title-bar area (a double-click maximizes), minimizing, maximizing and closing it from the app's own title bar on Linux and Windows, asking for the app's version, and opening runer.app's privacy and support pages, and opening a prefilled email to support. No plugin commands, no filesystem, no shell.",
   "windows": [
     "main"
   ],
@@ -9,6 +9,11 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
     "core:app:allow-version",
     "allow-vault-accounts",
     "allow-vault-set-inbox",
