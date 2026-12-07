@@ -39,6 +39,8 @@ App and server are versioned and released separately: an `app-vX.Y.Z` tag builds
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
+Runer is developed with AI assistance (Claude Code). The maintainer reviews every change before it is merged, and both implementations of the protocol are tested against the same conformance data in `protocol/`.
+
 ## License
 
 Copyright (C) 2026 Morten Sieker Andreasen.
