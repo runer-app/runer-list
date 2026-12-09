@@ -80,6 +80,82 @@ for (const [engine, name] of ['chromium', 'webkit'].entries()) {
     });
   }
 
+  /** Where the tint sits against where the field draws the same words (its font measured on a canvas), in pixels. */
+  const tintOffset = (field: HTMLTextAreaElement) => {
+    const s = getComputedStyle(field);
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = s.font;
+    const mark = field.parentElement!.querySelector('mark')!;
+    const before = field.value.slice(0, field.value.indexOf(mark.textContent!));
+    const box = field.getBoundingClientRect();
+    const m = mark.getBoundingClientRect();
+    return {
+      left: m.left - (box.left + parseFloat(s.paddingLeft) + ctx.measureText(before).width - field.scrollLeft),
+      width: m.width - ctx.measureText(mark.textContent!).width,
+      middle: (m.top + m.bottom) / 2 - (box.top + box.bottom) / 2,
+      inside: m.right <= box.right + 1 && m.left >= box.left - 1,
+    };
+  };
+  const near = (n: number, what: string, within = 1) => assert.ok(Math.abs(n) <= within, `${what} off by ${n}px`);
+
+  for (const width of [1100, 390]) {
+    test(`${name} at ${width}: the tint on a typed date lies under its words in the capture field, wrapped or not`, async () => {
+      const page = await open(engine, width);
+      const input = page.getByRole('textbox', { name: 'Add a task for today' });
+      await input.click();
+      await input.fill('Gym tomorrow 9:30');
+      await page.locator('form mark').waitFor();
+      const at = await input.evaluate(tintOffset);
+      near(at.left, 'left');
+      near(at.width, 'width');
+      near(at.middle, 'middle', 2);
+      assert.ok(at.inside, 'the tint is in the field');
+
+      // Long enough to wrap: the field grows and the tint follows the date onto the last line.
+      await input.fill(`${'Pick up the parcel at the post office '.repeat(width < 700 ? 2 : 4)}tomorrow`);
+      const wrap = await input.evaluate((el: HTMLTextAreaElement) => {
+        const box = el.getBoundingClientRect();
+        const rects = el.parentElement!.querySelector('mark')!.getClientRects();
+        const last = rects[rects.length - 1]!;
+        const line = parseFloat(getComputedStyle(el).lineHeight);
+        return { lines: Math.round((box.height - 18) / line), scrolls: el.scrollHeight - el.clientHeight, bottom: box.bottom - 9 - last.bottom, line };
+      });
+      assert.ok(wrap.lines > 1, `the field wraps (${wrap.lines} lines)`);
+      near(wrap.scrolls, 'the text scrolls inside the field');
+      near(wrap.bottom, 'tint on the last line', wrap.line / 2);
+      await page.close();
+    });
+
+    test(`${name} at ${width}: the tint on a typed date lies under its words in a new task row, wrapped or not`, async () => {
+      const page = await open(engine, width);
+      if (width < 700) await page.locator('.lists-tab').click();
+      await openList(page, 'Weekend trip');
+      const row = page.getByRole('textbox', { name: 'New task' }).last();
+      await row.click();
+      await row.fill('Dentist 12/10 bring the forms');
+      await page.locator('.draft mark').waitFor();
+      const at = await row.evaluate(tintOffset);
+      near(at.left, 'left');
+      near(at.width, 'width');
+      near(at.middle, 'middle', 2);
+
+      // Long enough to wrap: the layer wraps the same way, so the date on the last line is tinted there.
+      await row.fill(`${'Pick up the parcel at the post office '.repeat(width < 700 ? 2 : 4)}tomorrow`);
+      const wrap = await row.evaluate((el: HTMLTextAreaElement) => {
+        const layer = el.parentElement!.querySelector('.marks')!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const rects = el.parentElement!.querySelector('mark')!.getClientRects();
+        const last = rects[rects.length - 1]!;
+        const line = parseFloat(getComputedStyle(el).lineHeight);
+        return { lines: Math.round((box.height - 6) / line), height: layer.height - box.height, bottom: box.bottom - 3 - last.bottom, line };
+      });
+      assert.ok(wrap.lines > 1, `the row wraps (${wrap.lines} lines)`);
+      near(wrap.height, 'layer height');
+      near(wrap.bottom, 'tint on the last line', wrap.line / 2);
+      await page.close();
+    });
+  }
+
   test(`${name}: Help in a narrow window fits, and its back button returns to Settings`, async () => {
     const page = await open(engine, 390);
     await page.locator('.settings-tab').click();

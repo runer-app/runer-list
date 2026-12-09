@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { en, localDateString, parseTask } from '@runer/client-core';
+  import { en } from '@runer/client-core';
   import { readTyped } from '../dates.js';
   import { t, type MessageKey } from '../messages.js';
   import Icon from '../components/Icon.svelte';
@@ -11,11 +11,9 @@
   let { back }: { back: () => void } = $props();
 
   const now = new Date();
-  const at = { today: localDateString(now), now: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, lang: en };
   const examples = en.examples.flatMap(({ text }) => {
-    const p = parseTask(text, at);
     const typed = readTyped(text, now);
-    return p === null || typed === null ? [] : [{ before: text.slice(0, p.match[0]), words: text.slice(...p.match), after: text.slice(p.match[1]), title: typed.title, when: typed.label }];
+    return typed === null ? [] : [{ before: text.slice(0, typed.match[0]), words: text.slice(...typed.match), after: text.slice(typed.match[1]), title: typed.title, when: typed.label }];
   });
   const rules: MessageKey[] = ['help.ruleKeep', 'help.ruleNumber', 'help.ruleWeekday', 'help.ruleShort', 'help.rulePast', 'help.ruleOrder', 'help.ruleRepeat', 'help.ruleEdit'];
 </script>

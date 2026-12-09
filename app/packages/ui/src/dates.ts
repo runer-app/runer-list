@@ -126,6 +126,8 @@ export interface Typed {
   repeat?: string;
   /** As the task will show it: "Tomorrow 09:30", "Every Monday · Monday 09:00". */
   label: string;
+  /** Where the date's words are in the text: `[start, end)`. */
+  match: [start: number, end: number];
 }
 
 /** The date typed in `text`, read on the device's clock, or `null` if there is none. */
@@ -142,5 +144,6 @@ export function readTyped(text: string, now: Date = new Date()): Typed | null {
     ...(remindAt === null ? {} : { remindAt }),
     ...(p.repeat === undefined ? {} : { repeat: p.repeat }),
     label: repeat === undefined ? when : `${repeat} · ${when}`,
+    match: p.match,
   };
 }

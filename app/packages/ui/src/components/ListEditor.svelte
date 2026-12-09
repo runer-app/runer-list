@@ -716,6 +716,10 @@
       <div class="row task draft">
         <span class="lead plus" aria-hidden="true"><Icon name="plus" /></span>
         <div class="body">
+          {#if draftWhen !== null}
+            <!-- The words the date was read from, tinted behind the text (a twin of the field, invisible but for the tint). -->
+            <div class="marks" aria-hidden="true">{draftText.slice(0, draftWhen.match[0])}<mark>{draftText.slice(...draftWhen.match)}</mark>{draftText.slice(draftWhen.match[1])}</div>
+          {/if}
           <textarea
             rows="1"
             use:field={{ key: DRAFT, value: draftText }}
@@ -846,6 +850,30 @@
   }
   .row.task.draft {
     border-bottom-color: transparent;
+  }
+  /* Laid out like the field it sits under (the textarea rule below), which grows rather than scrolls, so the two wrap alike. */
+  .draft .marks {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 3px 0;
+    font-size: 15px;
+    line-height: 1.6;
+    color: transparent;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    pointer-events: none;
+  }
+  .draft .marks mark {
+    border-radius: 3px;
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+    color: transparent;
+  }
+  .draft textarea {
+    position: relative;
   }
   /* The open task: widened by its own padding, so the text stays put and nothing overlaps the next row. */
   .row.task.selected {

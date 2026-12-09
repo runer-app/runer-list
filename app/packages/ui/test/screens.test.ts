@@ -561,7 +561,7 @@ describe('midnight', () => {
 
 describe('typed dates', () => {
   const inbox = (core: ClientCore) => value(core.list(core.inbox).content).items;
-  const field = () => screen.getByRole('textbox', { name: 'Add a task for today' }) as HTMLInputElement;
+  const field = () => screen.getByRole('textbox', { name: 'Add a task for today' }) as HTMLTextAreaElement;
   const tomorrow = addDays(localDateString(new Date()), 1);
 
   test('a date typed in the capture field shows as a chip, is set on the task and leaves its title', async () => {
@@ -626,6 +626,41 @@ describe('typed dates', () => {
     expect(item!.due).toBeUndefined();
   });
 
+  test('the words read as a date are tinted in the capture field, until they are kept as text', async () => {
+    server = new MemoryServer();
+    await signedIn(await person());
+    const marked = () => field().closest('form')!.querySelector('mark')?.textContent ?? null;
+    expect(marked()).toBeNull();
+    await fireEvent.input(field(), { target: { value: 'Call mom tomorrow 9:30 about dinner' } });
+    expect(marked()).toBe('tomorrow 9:30');
+    // The tint sits under the input's own text: the same text, hidden from screen readers.
+    const layer = field().closest('form')!.querySelector('[aria-hidden="true"] mark')!.parentElement!;
+    expect(layer.textContent).toBe('Call mom tomorrow 9:30 about dinner');
+    await fireEvent.input(field(), { target: { value: 'Call mom' } });
+    expect(marked()).toBeNull();
+    await fireEvent.input(field(), { target: { value: 'Report friday' } });
+    expect(marked()).toBe('friday');
+    await fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(marked()).toBeNull();
+    expect(field().value).toBe('Report friday');
+  });
+
+  test('the words read as a date are tinted in a new task row, until they are kept as text', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    await openList(core, 'Errands');
+    await startTyping();
+    const row = await here();
+    const marked = () => row.parentElement!.querySelector('mark')?.textContent ?? null;
+    await fireEvent.input(row, { target: { value: 'Dentist 12/10 bring the forms' } });
+    expect(marked()).toBe('12/10');
+    expect(row.parentElement!.querySelector('[aria-hidden="true"]')!.textContent).toBe('Dentist 12/10 bring the forms');
+    await fireEvent.mouseDown(screen.getByRole('button', { name: /^Date:/ }));
+    expect(marked()).toBeNull();
+    await fireEvent.input(row, { target: { value: '/tomorrow' } });
+    expect(marked()).toBeNull();
+  });
+
   test('a new task in a list takes a typed date too; a list’s name doesn’t', async () => {
     server = new MemoryServer();
     const core = await person();
@@ -662,7 +697,7 @@ describe('typed dates', () => {
 });
 
 describe('repeating tasks', () => {
-  const field = () => screen.getByRole('textbox', { name: 'Add a task for today' }) as HTMLInputElement;
+  const field = () => screen.getByRole('textbox', { name: 'Add a task for today' }) as HTMLTextAreaElement;
   const today = () => localDateString(new Date());
   const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const weekdayOf = (d: string) => (new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7;
