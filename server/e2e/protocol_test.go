@@ -24,6 +24,18 @@ func TestProtocolLevelAdvertised(t *testing.T) {
 	}
 }
 
+// Every response names the server's version, /healthz included. A test build
+// is not stamped, so it says dev.
+func TestVersionAdvertised(t *testing.T) {
+	baseURL, _ := newTestServer(t, auth.DefaultChallengeTTL)
+	for _, path := range []string{"/healthz", "/v1/account"} {
+		resp, err := http.Get(baseURL + path)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Contains(t, resp.Header.Get(server.VersionHeader), "dev", path)
+	}
+}
+
 // Below the minimum, /v1 refuses with 426 client_too_old, the WebSocket
 // upgrade too; a request without the header is level 0. /healthz still answers.
 func TestProtocolLevelBelowMinimumRefused(t *testing.T) {

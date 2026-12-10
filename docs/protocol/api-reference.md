@@ -20,6 +20,7 @@ An integer that goes up only when the HTTP or WebSocket API breaks, never for an
 - The client sends `Runer-Protocol: <level>` on every request and on the WebSocket upgrade. A request without it is level 0: an app from before levels.
 - Below the server's minimum, every `/v1` request (the upgrade too) gets `426` `client_too_old`. The app must update; it stops and says so.
 - The server sends `Runer-Protocol: <level>` on every response, `/healthz` included. A client that speaks a higher level than the server advertises says the server needs an update and stops. A server without the header is from before levels and speaks level 1.
+- The server also sends `Runer-Version: <version>` (for example `0.8.1`, or `dev` for a build without a release version). It is informational: a client must not decide anything on it; the protocol level is the only compatibility signal.
 - The client sends only the level: no app version or platform.
 - Level 2 made identity agreement keys X-Wing keys ([E2EE §10](./e2ee-protocol.md#10-primitives-and-libraries)). The server accepts no lower level: an app from before it can't read or make the new keys.
 
