@@ -12,13 +12,13 @@
     "@runer/client-core": "*",
     "@runer/platform-tauri": "*",
     "@runer/ui": "*",
-    "@tauri-apps/api": "^2.8.0",
-    "svelte": "^5.39.0"
+    "@tauri-apps/api": "^2.13.0",
+    "svelte": "^5.60.2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@tauri-apps/cli": "^2.8.0",
+    "@tauri-apps/cli": "^2.13.0",
     "svelte-check": "^4.3.0",
-    "vite": "^8.3.5"
+    "vite": "^8.4.1"
   }
 }
