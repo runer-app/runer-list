@@ -9,7 +9,7 @@
 # Base images are pinned by digest (the tag is kept for readability). To
 # update: docker buildx imagetools inspect <image:tag>, copy the digest.
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 ARG TARGETOS TARGETARCH
 # The release version (X.Y.Z); empty builds say "dev".
 ARG VERSION=
