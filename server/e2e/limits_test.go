@@ -71,10 +71,11 @@ func TestListsPerAccountLimitHoldsUnderConcurrency(t *testing.T) {
 	alice := signedUp(t, ctx, baseURL)
 
 	errs := make(chan error, 10)
+	base := time.Now().UnixMilli()
 	for i := range 10 {
 		go func() {
 			g := newGenesis(alice)
-			g.Ts -= int64(i) // a list's id is its genesis's hash: ten distinct lists
+			g.Ts = base - int64(i) // a list's id is its genesis's hash: ten distinct lists
 			_, err := alice.CreateGroup(ctx, g)
 			errs <- err
 		}()
