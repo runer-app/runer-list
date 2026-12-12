@@ -10,7 +10,7 @@
  */
 
 import * as Y from 'yjs';
-import { ApiError, loginRefused, type Account } from '../account/account.js';
+import { ApiError, loginRefused, updateNeeded, type Account } from '../account/account.js';
 import { ListDoc } from '../list/doc.js';
 import type { Socket } from '../platform/index.js';
 import { Writable, type Readable } from '../readable.js';
@@ -165,6 +165,12 @@ export class Sync {
       for (const [list, genesis] of await this.store.created()) this.unannounced.set(list, genesis);
       for (const list of await this.store.lists()) await this.addReplica(list);
     });
+    this.resume();
+  }
+
+  /** Hooks up the triggers and timers and connects; the replicas are loaded. */
+  private resume(): void {
+    this.stopped = false;
     const { lifecycle, info } = this.account.platform;
     const mobile = info.kind === 'ios' || info.kind === 'android';
     this.unhook.push(
@@ -172,7 +178,7 @@ export class Sync {
       // Nothing else is tried: every request would be refused the same way.
       this.account.update.subscribe((u) => {
         if (u === null) return;
-        void this.stop();
+        void this.stop().then(() => u === 'server' && this.watchServerUpdate());
         this.state.set(`update-${u}`);
       }),
       this.account.newerLogs.subscribe((lists) => {
@@ -576,11 +582,54 @@ export class Sync {
   private reconnectLater(): void {
     if (this.stopped) return;
     if (this.hidden) return this.opts.log('sync: in the background, not reconnecting');
-    const { firstMs, maxMs, jitterMs } = this.opts.backoff;
-    const delay = Math.min(maxMs, firstMs * 2 ** this.attempt++) + Math.random() * jitterMs;
+    const delay = this.backoffDelay();
     this.retryLog(`sync: reconnecting in ${Math.round(delay)} ms`);
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => void this.connect(), delay);
+  }
+
+  private backoffDelay(): number {
+    const { firstMs, maxMs, jitterMs } = this.opts.backoff;
+    return Math.min(maxMs, firstMs * 2 ** this.attempt++) + Math.random() * jitterMs;
+  }
+
+  /**
+   * After `update-server`, sync has stopped. The server may be updated, so it is asked again when the network comes
+   * back, in the foreground and on the reconnect backoff; once it answers at our level, sync resumes. A server that
+   * now refuses this app turns it into `update-app`, which only an app update fixes.
+   */
+  private watchServerUpdate(): void {
+    const { lifecycle } = this.account.platform;
+    let live = true;
+    let checking = false;
+    const check = async (): Promise<void> => {
+      if (!live || checking) return;
+      checking = true;
+      clearTimeout(this.reconnectTimer);
+      const e = await this.account.request('GET', '/v1/account').then(() => null, (e: unknown) => e);
+      checking = false;
+      if (!live) return;
+      if (e === null || updateNeeded(e) === 'app') {
+        for (const off of this.unhook.splice(0)) off();
+        this.attempt = 0;
+        if (e !== null) {
+          this.account.update.set('app');
+          return this.state.set('update-app');
+        }
+        this.opts.log('sync: the server speaks our level again');
+        this.account.update.set(null);
+        return this.resume();
+      }
+      this.retryLog(`sync: the server still can't serve this app (${logReason(e)})`);
+      this.reconnectTimer = setTimeout(() => void check(), this.backoffDelay());
+    };
+    this.attempt = 0;
+    this.unhook.push(
+      () => (live = false),
+      lifecycle.onOnline(() => void check()),
+      lifecycle.onForeground(() => void check()),
+    );
+    this.reconnectTimer = setTimeout(() => void check(), this.backoffDelay());
   }
 
   /** For what repeats each try: a server away for a day is tried every 30 s, which would push everything else out of the log. */

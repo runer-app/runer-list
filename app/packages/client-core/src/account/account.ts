@@ -540,11 +540,22 @@ type Response = { status: number; headers?: Record<string, string>; body: unknow
 /** The `data` of a 2xx answer; anything else throws an `ApiError`. */
 async function data<T>(res: Promise<Response> | Response): Promise<T> {
   const r = await res;
+  const header = r.headers?.['runer-protocol'];
+  // Neither the header nor the API's envelope: not a runer server's answer but something in between (a proxy's
+  // page while the server restarts, a captive portal). A network problem, tried again like one.
+  if (header === undefined && !isEnvelope(r.body)) throw new Error(`network: HTTP ${r.status} from something in front of the server`);
   // A server from before levels sends no header and speaks level 1.
-  const level = Number(r.headers?.['runer-protocol'] ?? 1);
+  const level = Number(header ?? 1);
   if (level < PROTOCOL_LEVEL) throw new ApiError(r.status, 'server_too_old', `the server speaks protocol level ${level}, this app ${PROTOCOL_LEVEL}`);
   if (r.status >= 200 && r.status < 300) return (r.body as { data: T }).data;
   throw apiError(r);
+}
+
+/** `{ data }` or `{ error: { code } }`, as every API answer is (API reference: Conventions). */
+function isEnvelope(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) return false;
+  const err = (body as { error?: unknown }).error;
+  return 'data' in body || (typeof err === 'object' && err !== null && typeof (err as { code?: unknown }).code === 'string');
 }
 
 /** A non-2xx answer as an `ApiError`, with a plan limit's `limit` and a `429`'s `Retry-After`. */

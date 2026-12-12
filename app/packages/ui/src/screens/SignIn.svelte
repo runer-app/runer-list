@@ -21,7 +21,14 @@
       if (!(await signIn(words))) problem = t('signIn.typo');
     } catch (err) {
       const update = updateNeeded(err);
-      problem = update !== null ? t(`updateNeeded.${update}.lead`) : err instanceof Error ? err.message : t('error.network');
+      problem =
+        update !== null
+          ? t(`updateNeeded.${update}.lead`)
+          : err instanceof TypeError || (err instanceof Error && /network|offline|connect/i.test(err.message))
+            ? t('error.network')
+            : err instanceof Error
+              ? err.message
+              : t('error.network');
     } finally {
       busy = false;
     }

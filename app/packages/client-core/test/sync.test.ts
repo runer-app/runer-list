@@ -355,6 +355,50 @@ describe('protocol level', () => {
     s = await restarted(s, level(String(PROTOCOL_LEVEL - 1)));
     await until('update-server', () => state(s) === 'update-server');
     expect(updateNeeded(await s.account.request('GET', '/v1/account').catch((e: unknown) => e))).toBe('server');
+
+    // The API's envelope without the header: a server from before levels.
+    s = await restarted(s, answering((r) => ({ ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([k]) => k !== 'runer-protocol')) })));
+    await until('update-server', () => state(s) === 'update-server');
+  });
+
+  /** `server.transport()` behind a proxy that, while `down`, answers every request with its own page and refuses the socket. */
+  const proxied = () => {
+    const t = server.transport();
+    const p: { down: boolean; transport: Transport } = {
+      down: true,
+      transport: {
+        request: async (...a) => (p.down ? { status: 502, headers: {}, body: undefined } : t.request(...a)),
+        openSocket: (path) => (p.down ? Promise.reject(new Error('502')) : t.openSocket(path)),
+      },
+    };
+    return p;
+  };
+
+  test('a proxy page while the server restarts is a network problem, not a server too old', async () => {
+    fresh();
+    const { sync } = await signedUp();
+    const proxy = proxied();
+    const s = await restarted(sync, proxy.transport);
+    await until('offline', () => state(s) === 'offline');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.account.update.value).toBeNull();
+    expect(['connecting', 'offline']).toContain(state(s));
+    proxy.down = false;
+    await until('online', () => state(s) === 'online');
+  });
+
+  test('a server updated after update-server is noticed on reconnect, without a restart', async () => {
+    fresh();
+    const { sync } = await signedUp();
+    let level = String(PROTOCOL_LEVEL - 1);
+    const s = await restarted(sync, answering((r) => ({ ...r, headers: { ...r.headers, 'runer-protocol': level } })));
+    await until('update-server', () => state(s) === 'update-server');
+    level = String(PROTOCOL_LEVEL);
+    await until('online', () => state(s) === 'online');
+    expect(s.account.update.value).toBeNull();
+    const list = await s.createList('After the update');
+    await s.settled();
+    expect(server.received.some((f) => JSON.stringify(f).includes(list))).toBe(true);
   });
 });
 
