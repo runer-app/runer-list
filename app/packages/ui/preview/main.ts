@@ -169,6 +169,9 @@ function handle(id: string): ListHandle {
 }
 
 let next = 0;
+// `?hint=prompt` or `?hint=denied` shows the hint that reminders can't show on this device.
+const hint = params.get('hint') === 'prompt' || params.get('hint') === 'denied' ? (params.get('hint') as 'prompt' | 'denied') : null;
+const permission = new Writable<'granted' | 'denied' | 'prompt'>(hint ?? 'prompt');
 const core = {
   server: 'https://preview.local',
   me: ME,
@@ -201,8 +204,16 @@ const core = {
   changeAccountKey: async () => ({ accountKeyWords: [] }),
   signOut: inert,
   stop: inert,
-  notificationPermission: async () => 'prompt' as const,
-  requestNotificationPermission: async () => 'granted' as const,
+  notifications: permission,
+  reminderHint: new Writable<'prompt' | 'denied' | null>(hint),
+  notificationPermission: async () => permission.value,
+  requestNotificationPermission: async () => {
+    permission.set('granted');
+    core.reminderHint.set(null);
+    return 'granted' as const;
+  },
+  openNotificationSettings: inert,
+  dismissReminderHint: async () => core.reminderHint.set(null),
   setReminderTitles: async (v: boolean) => core.settings.set({ ...core.settings.value, reminderTitles: v }),
   setClock: async (v: '12h' | '24h') => core.settings.set({ ...core.settings.value, clock: v }),
   search: async () => [],

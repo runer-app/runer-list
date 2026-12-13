@@ -135,6 +135,10 @@ class TauriNotifier implements Notifier {
   requestPermission(): Promise<'granted' | 'denied' | 'prompt'> {
     return this.ipc.invoke('notify_request_permission');
   }
+
+  openSettings(): Promise<void> {
+    return this.ipc.invoke('notify_open_settings');
+  }
 }
 
 /** The platform for one server (the API base URL the user typed, or an invite named). */

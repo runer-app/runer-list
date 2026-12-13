@@ -58,6 +58,7 @@
     "allow-notify-replace-all",
     "allow-notify-permission",
     "allow-notify-request-permission",
+    "allow-notify-open-settings",
     "allow-wake-pending",
     "allow-wake-done",
     "allow-debug-log-append",

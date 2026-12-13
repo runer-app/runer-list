@@ -225,6 +225,7 @@ interface Notifier {
   replaceAll(reminders: { id: string; at: Date; title: string; body?: string }[]): Promise<void>;
   permission(): Promise<'granted' | 'denied' | 'prompt'>;
   requestPermission(): Promise<'granted' | 'denied' | 'prompt'>;
+  openSettings(): Promise<void>;  // the app's page in iOS Settings; rejects elsewhere
 }
 ```
 
@@ -381,6 +382,8 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 Computed on the device. After every change, at most once per tick, `reminders/` plans the reminders for tasks with `remind_at` that are assigned to the user or to nobody, and calls `notifications.replaceAll` with the nearest `maxPending` when the set changed. Past reminders are dropped.
 
 - **Text:** the task title, list name as body. A per-device privacy setting (`LocalStore` table `settings`, plain JSON, the one non-ciphertext value) switches to a generic title with no body, since scheduled notifications sit in plaintext outside the app.
+- **Permission (phones).** iOS shows a scheduled notification only once the user has allowed notifications, and takes one without an error when they haven't; the app isn't listed under Settings → Notifications until it has asked once. So the app asks when a reminder is first set on the phone (`setReminder`, or `addTask` with `remindAt`) while the permission is `prompt`: iOS shows its prompt, once. The reminder is saved whatever the answer. Reminders also arrive by sync, so while the phone has upcoming reminders (the plan is non-empty, also with ones set on other devices or by others in a shared list) and the permission isn't `granted`, Today shows a hint (`ClientCore.reminderHint`). With `prompt` its button asks and it can't be dismissed. With `denied` its button opens the app's page in iOS Settings (`notify_open_settings`, `UIApplicationOpenSettingsURLString`), and Settings → Reminders has the same button; this hint can be dismissed, and the dismissal is kept in the `settings` row with the permission state it was dismissed at, so it comes back once the permission changes. The permission is read again on every return to the foreground; when it turns `granted`, the plan is handed to the OS again. On desktop the plugin always says `granted`, so none of this shows.
+- **What iOS holds.** The plugin resolves before iOS has taken a notification, so "scheduled with the OS" only means the plugin took it. After each plan, at the end of each background refresh and on each return to the foreground, the app asks iOS for its pending notifications and logs the count (`reminders: iOS holds <n> pending`). On a phone each plan's log line carries the permission state.
 - **No push.** A device knows a reminder only once it has synced, so one set elsewhere may not fire, a moved one may fire late, and every device fires its own. On iOS the background refresh (§5.1) may sync in between, but iOS decides when: a few times a day at best, not in Low Power Mode, with Background App Refresh off, or after the app is swiped away.
 
 ---
@@ -423,6 +426,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 | Account Keys (`account/<handle>`), device cache key (`cache-key`) | OS keychain, read only by the vault |
 | Identity secrets (the Ed25519 and X-Wing seeds), bundle_gen, server, device id (`acct/<handle>`, format version 3; versions 1 and 2 held an X25519 key and aren't read: the account is gone from the device); verified log entries (`log/<handle>/<list>/<seq>`) | Vault store, sealed under the cache key |
 | Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
+| Device settings: reminder privacy, a dismissed reminder hint (table `settings`, key `<handle>`) | `LocalStore`, plain JSON; never synced |
 | Yjs documents, search index, Today, My tasks | Memory only |
 | Scheduled reminders | OS notification store, plaintext (§7.2) |
 | The log (`debug.log`, at most 256 KB; `debug.ids`, the ids behind its labels) | App data directory, plaintext; holds no content |

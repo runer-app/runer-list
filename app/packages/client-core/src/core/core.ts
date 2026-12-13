@@ -47,9 +47,15 @@ export interface Settings {
 
 /** The part of `Settings` kept on this device only. */
 type DeviceSettings = Omit<Settings, 'clock'>;
+/** What `SETTINGS_TABLE` holds: `DeviceSettings` and the permission state the reminder hint was dismissed at. */
+type StoredDevice = DeviceSettings & { reminderHintDismissed?: Permission };
+
+export type Permission = 'granted' | 'denied' | 'prompt';
+/** Why reminders can't show on this device: the OS hasn't asked yet (`prompt`), or notifications are off in its settings (`denied`). */
+export type ReminderHint = 'prompt' | 'denied';
 
 const DEFAULT_SETTINGS: DeviceSettings = { reminderTitles: true };
-/** `LocalStore` table, keyed by the account's vault handle; JSON `DeviceSettings`. Not secret: display preferences. */
+/** `LocalStore` table, keyed by the account's vault handle; JSON `StoredDevice`. Not secret: display preferences. */
 const SETTINGS_TABLE = 'settings';
 /** The Inbox document's view order for Today and My tasks (`ListDoc.viewOrder`). */
 const TASK_ORDER = 'tasks';
@@ -157,8 +163,14 @@ export class ClientCore {
   private closed = false;
   /** What the OS was last given, so an edit that changes no reminder doesn't reach it. */
   private scheduled = '';
-  /** The notification permission last logged. */
-  private permission: string | undefined;
+  /** The notification permission last read from the OS. */
+  private readonly permission = new Writable<Permission | undefined>(undefined);
+  /** Reminders in the last plan, for the hint. */
+  private upcoming = 0;
+  /** `StoredDevice.reminderHintDismissed`. */
+  private hintDismissed: Permission | undefined;
+  private readonly hint = new Writable<ReminderHint | null>(null);
+  private asking = false;
   /** The last hand-over to the OS, for a wake to wait on. */
   private reminding: Promise<void> = Promise.resolve();
 
@@ -211,8 +223,9 @@ export class ClientCore {
   private async begin(): Promise<void> {
     const stored = await this.account.platform.storage.get(SETTINGS_TABLE, this.account.handle);
     if (stored !== null) {
-      const { clock, ...device } = JSON.parse(new TextDecoder().decode(stored)) as Partial<Settings>;
+      const { clock, reminderHintDismissed, ...device } = JSON.parse(new TextDecoder().decode(stored)) as Partial<Settings & StoredDevice>;
       this.device = { ...DEFAULT_SETTINGS, ...device };
+      this.hintDismissed = reminderHintDismissed;
       // The clock was kept here before it followed the account: hand it over once.
       if (clock !== undefined) {
         await this.saveDevice({});
@@ -232,6 +245,8 @@ export class ClientCore {
         }
       }),
     );
+    // Before the first plan, so its log line has the permission.
+    this.checkPermission();
     await this.sync.start();
     await this.sync.track(this.account.inbox);
     await this.loadStates();
@@ -244,7 +259,6 @@ export class ClientCore {
         this.checkPermission();
       }),
     );
-    this.checkPermission();
   }
 
   // --- account ---------------------------------------------------------
@@ -338,9 +352,14 @@ export class ClientCore {
 
   private async saveDevice(change: Partial<DeviceSettings>): Promise<void> {
     const next = { ...this.device, ...change };
-    await this.account.platform.storage.put(SETTINGS_TABLE, this.account.handle, new TextEncoder().encode(JSON.stringify(next)));
+    await this.storeDevice(next, this.hintDismissed);
     this.device = next;
     this.showSettings();
+  }
+
+  private storeDevice(device: DeviceSettings, hintDismissed: Permission | undefined): Promise<void> {
+    const stored: StoredDevice = hintDismissed === undefined ? device : { ...device, reminderHintDismissed: hintDismissed };
+    return this.account.platform.storage.put(SETTINGS_TABLE, this.account.handle, new TextEncoder().encode(JSON.stringify(stored)));
   }
 
   /** `settings` from its two halves. A clock this app doesn't know (a newer app's) counts as unset. */
@@ -349,20 +368,85 @@ export class ClientCore {
     this.prefs.set(clock === '12h' || clock === '24h' ? { ...this.device, clock } : this.device);
   }
 
-  notificationPermission(): Promise<'granted' | 'denied' | 'prompt'> {
+  notificationPermission(): Promise<Permission> {
     return this.account.platform.notifications.permission().then(this.notePermission);
   }
 
-  requestNotificationPermission(): Promise<'granted' | 'denied' | 'prompt'> {
+  requestNotificationPermission(): Promise<Permission> {
     return this.account.platform.notifications.requestPermission().then(this.notePermission);
   }
 
+  /** The notification permission as last read; undefined until it has been. It is read again on every return to the foreground. */
+  get notifications(): Readable<Permission | undefined> {
+    return this.permission;
+  }
+
+  /** Opens the app's page in the OS's settings, where notifications are turned on again (iOS). */
+  openNotificationSettings(): Promise<void> {
+    return this.account.platform.notifications.openSettings();
+  }
+
+  /**
+   * Set while this phone has upcoming reminders the OS won't show: the
+   * permission isn't `granted`. With `denied` the user can dismiss it, on
+   * this device; it comes back once the permission has changed.
+   */
+  get reminderHint(): Readable<ReminderHint | null> {
+    return this.hint;
+  }
+
+  async dismissReminderHint(): Promise<void> {
+    if (this.permission.value !== 'denied') return;
+    this.hintDismissed = 'denied';
+    this.showHint();
+    await this.storeDevice(this.device, this.hintDismissed);
+  }
+
+  /** Reminders are the OS's to show on a phone; on desktop the app shows them itself. */
+  private get phone(): boolean {
+    const { kind } = this.account.platform.info;
+    return kind === 'ios' || kind === 'android';
+  }
+
   /** Logged when it changes. On desktop the notification plugin always says `granted`, whatever the OS has. */
-  private readonly notePermission = (state: 'granted' | 'denied' | 'prompt') => {
-    if (state !== this.permission) this.log(`reminders: permission ${state}${this.account.platform.info.kind === 'desktop' ? ' (unverified on desktop)' : ''}`);
-    this.permission = state;
+  private readonly notePermission = (state: Permission) => {
+    const before = this.permission.value;
+    if (state === before) return state;
+    this.log(`reminders: permission ${state}${this.account.platform.info.kind === 'desktop' ? ' (unverified on desktop)' : ''}`);
+    this.permission.set(state);
+    // What the OS was handed before the grant may not stand: hand it over again.
+    if (before !== undefined && state === 'granted') {
+      this.scheduled = '';
+      this.queueReminders();
+    }
+    if (this.hintDismissed !== undefined && this.hintDismissed !== state) {
+      this.hintDismissed = undefined;
+      this.storeDevice(this.device, undefined).catch(() => undefined);
+    }
+    this.showHint();
     return state;
   };
+
+  private showHint(): void {
+    const p = this.permission.value;
+    const show = this.phone && this.upcoming > 0 && (p === 'prompt' || p === 'denied') && p !== this.hintDismissed;
+    this.hint.set(show ? p : null);
+  }
+
+  /**
+   * A reminder was set here. On a phone whose OS hasn't asked yet, it asks
+   * now, once; the reminder is kept whatever the answer.
+   */
+  private askOnReminder(): void {
+    const p = this.permission.value;
+    if (!this.phone || p === 'granted' || p === 'denied' || this.asking) return;
+    this.asking = true;
+    this.account.platform.notifications
+      .permission()
+      .then((now) => (now === 'prompt' ? this.requestNotificationPermission() : this.notePermission(now)))
+      .catch((e: unknown) => this.log(`reminders: asking for the permission failed: ${logReason(e)}`))
+      .finally(() => (this.asking = false));
+  }
 
   private checkPermission(): void {
     this.notificationPermission().catch((e: unknown) => this.log(`reminders: reading the permission failed: ${logReason(e)}`));
@@ -420,14 +504,22 @@ export class ClientCore {
       names: memberNames(doc.people(), state),
       content: doc.readable(id),
       setName: (name) => doc.setName(name),
-      addTask: (title, opts) => doc.addTask(title, opts),
+      addTask: (title, opts) => {
+        const item = doc.addTask(title, opts);
+        if (opts?.remindAt !== undefined) this.askOnReminder();
+        return item;
+      },
       addNote: (text, opts) => doc.addNote(text, opts),
       setTitle: (item, title) => doc.setTitle(item, title),
       setBody: (item, body) => doc.setBody(item, body),
       toggleDone: (item, done) => doc.toggleDone(item, done),
       setDue: (item, due) => doc.setDue(item, due),
       setRepeat: (item, rule) => doc.setRepeat(item, rule),
-      setReminder: (item, at) => doc.setReminder(item, at),
+      setReminder: (item, at) => {
+        const set = doc.setReminder(item, at);
+        if (set && at !== null) this.askOnReminder();
+        return set;
+      },
       assign: (item, assignee) => doc.assign(item, assignee),
       move: (item, toIndex) => doc.move(item, toIndex),
       remove: (item) => doc.remove(item),
@@ -625,12 +717,16 @@ export class ClientCore {
         showTitle: this.prefs.value.reminderTitles,
         ...(text !== undefined ? { genericTitle: text.generic } : {}),
       });
+      this.upcoming = reminders.length;
+      this.showHint();
       const key = JSON.stringify(reminders);
       if (key === this.scheduled) return;
       this.scheduled = key;
       // Counts and durations only: `reminders` holds titles and list names.
       const next = reminders[0] === undefined ? '' : `, next in ${Math.round((reminders[0].at.getTime() - this.now().getTime()) / 1000)} s`;
-      this.log(`reminders: ${reminders.length} upcoming${next}`);
+      // On a phone the OS shows them only with the permission, so it goes along.
+      const permission = this.phone ? `, permission ${this.permission.value ?? 'not read yet'}` : '';
+      this.log(`reminders: ${reminders.length} upcoming${next}${permission}`);
       this.reminding = notifications.replaceAll(reminders).then(
         () => this.log('reminders: plan accepted'),
         (e: unknown) => {

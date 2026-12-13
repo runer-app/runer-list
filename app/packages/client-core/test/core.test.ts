@@ -472,6 +472,124 @@ describe('ClientCore', () => {
       await until('offline again', () => value(b.connection) === 'offline');
     });
 
+    describe('on a phone without the permission', () => {
+      /** A phone, or `before` restarted. */
+      function phone(perm: 'granted' | 'denied' | 'prompt', before?: Platform): Platform {
+        const kept = before === undefined ? {} : { vault: new NodeVault((before.vault as NodeVault).device), storage: before.storage };
+        return createMemoryPlatform({ transport: server.transport(), info: { kind: 'ios' }, notifications: new RecordingNotifier(64, perm), ...kept });
+      }
+
+      test('setting a reminder asks once; the reminder is kept whatever the answer', async () => {
+        server = new MemoryServer();
+        const p = phone('prompt');
+        const notifier = p.notifications as RecordingNotifier;
+        notifier.answer = 'denied';
+        const { core } = await signedUp(p);
+        const inbox = core.list(core.inbox);
+        inbox.addTask('no reminder');
+        await new Promise((r) => setTimeout(r, 20));
+        expect(notifier.asked).toBe(0);
+
+        const id = inbox.addTask('pay rent', { remindAt: at });
+        await until('asked', () => value(core.notifications) === 'denied');
+        expect(notifier.asked).toBe(1);
+        expect(value(inbox.content).items.find((i) => i.id === id)).toMatchObject({ remindAt: at });
+
+        inbox.setReminder(id, at + 60_000);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(notifier.asked).toBe(1);
+      });
+
+      test('setting one with setReminder asks too, and a grant hands the plan over again', async () => {
+        server = new MemoryServer();
+        const p = phone('prompt');
+        const notifier = p.notifications as RecordingNotifier;
+        const { core } = await signedUp(p);
+        const inbox = core.list(core.inbox);
+        const id = inbox.addTask('pay rent');
+        await until('the permission', () => value(core.notifications) === 'prompt');
+        const calls = notifier.calls;
+        inbox.setReminder(id, at);
+        await until('granted', () => value(core.notifications) === 'granted');
+        expect(notifier.asked).toBe(1);
+        await until('handed over twice', () => notifier.calls >= calls + 2);
+        expect(notifier.scheduled).toHaveLength(1);
+      });
+
+      test('the desktop is never asked on set', async () => {
+        server = new MemoryServer();
+        const p = device();
+        p.notifications = new RecordingNotifier(64, 'prompt');
+        const { core } = await signedUp(p);
+        core.list(core.inbox).addTask('pay rent', { remindAt: at });
+        await new Promise((r) => setTimeout(r, 20));
+        expect((p.notifications as RecordingNotifier).asked).toBe(0);
+        expect(value(core.reminderHint)).toBeNull();
+      });
+
+      test('the hint shows while there are upcoming reminders; with prompt it can’t be dismissed', async () => {
+        server = new MemoryServer();
+        const { core: desk, words } = await signedUp();
+        const p = phone('prompt');
+        const b = (await ClientCore.signIn(p, SERVER, words, OPTS))!;
+        running.push(b);
+        await until('the permission', () => value(b.notifications) === 'prompt');
+        expect(value(b.reminderHint)).toBeNull();
+
+        // Set on the other device: this phone never asked.
+        desk.list(desk.inbox).addTask('water the plants', { remindAt: at });
+        await until('the hint', () => value(b.reminderHint) === 'prompt');
+        expect((p.notifications as RecordingNotifier).asked).toBe(0);
+        await b.dismissReminderHint();
+        expect(value(b.reminderHint)).toBe('prompt');
+
+        await b.requestNotificationPermission();
+        expect(value(b.reminderHint)).toBeNull();
+      });
+
+      test('with denied it can be dismissed, here only and across restarts, until the permission changes', async () => {
+        server = new MemoryServer();
+        const p = phone('denied');
+        const notifier = p.notifications as RecordingNotifier;
+        const { core } = await signedUp(p);
+        core.list(core.inbox).addTask('water the plants', { remindAt: at });
+        await until('the hint', () => value(core.reminderHint) === 'denied');
+        expect(notifier.asked).toBe(0);
+        await core.openNotificationSettings();
+        expect(notifier.settingsOpened).toBe(1);
+        await core.dismissReminderHint();
+        expect(value(core.reminderHint)).toBeNull();
+        await core.stop();
+        running.splice(running.indexOf(core), 1);
+
+        const again = phone('denied', p);
+        const [back] = await ClientCore.resume(again, OPTS);
+        running.push(back!);
+        await until('the plan', () => (again.notifications as RecordingNotifier).scheduled.length === 1);
+        expect(value(back!.reminderHint)).toBeNull();
+
+        // Turned on in Settings and off again: the hint is back.
+        const settings = again.notifications as RecordingNotifier;
+        settings.perm = 'granted';
+        (again.lifecycle as ManualLifecycle).foreground();
+        await until('granted', () => value(back!.notifications) === 'granted');
+        settings.perm = 'denied';
+        (again.lifecycle as ManualLifecycle).foreground();
+        await until('the hint again', () => value(back!.reminderHint) === 'denied');
+      });
+
+      test('the permission goes into each plan’s log line', async () => {
+        server = new MemoryServer();
+        const lines: string[] = [];
+        const p = phone('denied');
+        const { core } = await ClientCore.signUp(p, SERVER, '', { ...OPTS, sync: { ...OPTS.sync, log: (m: string) => void lines.push(m) } });
+        running.push(core);
+        await until('the permission', () => value(core.notifications) === 'denied');
+        core.list(core.inbox).addTask('water the plants', { remindAt: NOW.getTime() + 120_000 });
+        await until('the plan', () => lines.includes('reminders: 1 upcoming, next in 120 s, permission denied'));
+      });
+    });
+
     test('a wake that can’t reach the server still ends, within its bound', async () => {
       server = new MemoryServer();
       const { words } = await signedUp();

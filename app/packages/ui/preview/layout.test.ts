@@ -202,6 +202,25 @@ for (const [engine, name] of ['chromium', 'webkit'].entries()) {
       await page.close();
     });
 
+    test(`${name} at ${width}: the hint that reminders can't show fits; with prompt it asks and goes, with denied it dismisses`, async () => {
+      const ask = await open(engine, width, '?hint=prompt');
+      const hint = ask.getByRole('status').filter({ hasText: 'Reminders can’t show' });
+      await hint.waitFor();
+      await assertNoSideways(ask, 'the reminder hint');
+      assert.equal(await hint.getByRole('button', { name: 'Dismiss' }).count(), 0);
+      await ask.getByRole('button', { name: 'Allow notifications' }).click();
+      await hint.waitFor({ state: 'detached' });
+      await ask.close();
+
+      const off = await open(engine, width, '?hint=denied');
+      const denied = off.getByRole('status').filter({ hasText: 'Reminders can’t show' });
+      await denied.getByRole('button', { name: 'Open Settings' }).waitFor();
+      await assertNoSideways(off, 'the reminder hint, denied');
+      await denied.getByRole('button', { name: 'Dismiss' }).click();
+      await denied.waitFor({ state: 'detached' });
+      await off.close();
+    });
+
     test(`${name} at ${width}: Settings has two columns on a wide window and one on a narrow one`, async () => {
       const page = await open(engine, width);
       await page.locator('.settings-tab').click();

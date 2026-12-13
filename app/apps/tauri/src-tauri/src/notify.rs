@@ -93,7 +93,30 @@ pub async fn notify_replace_all<R: Runtime>(app: AppHandle<R>, mut reminders: Ve
         }
     }
     log(&format!("reminders: {scheduled} scheduled with the OS, {refused} refused"));
+    // "Scheduled" only means the plugin took it: the plugin drops what iOS answers. Ask iOS what it holds.
+    #[cfg(target_os = "ios")]
+    log_pending(|| ());
     Ok(())
+}
+
+/// Logs how many reminders iOS holds pending, a count only, then runs `then`. A reminder that
+/// was handed over and isn't held, or that disappears between two lines, shows here.
+#[cfg(target_os = "ios")]
+pub fn log_pending(then: impl FnOnce() + 'static) {
+    use block2::RcBlock;
+    use objc2_foundation::NSArray;
+    use objc2_user_notifications::{UNNotificationRequest, UNUserNotificationCenter};
+    use std::cell::Cell;
+    use std::ptr::NonNull;
+
+    let then = Cell::new(Some(then));
+    let done = RcBlock::new(move |pending: NonNull<NSArray<UNNotificationRequest>>| {
+        log(&format!("reminders: iOS holds {} pending", unsafe { pending.as_ref() }.count()));
+        if let Some(then) = then.take() {
+            then();
+        }
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getPendingNotificationRequestsWithCompletionHandler(&done);
 }
 
 /// iOS shows a reminder with the app closed, so the app can't see it fire. What it can see, next time it runs, is
@@ -197,6 +220,38 @@ fn state_name(p: PermissionState) -> &'static str {
         PermissionState::Granted => "granted",
         PermissionState::Denied => "denied",
         _ => "prompt",
+    }
+}
+
+/// Opens the app's own page in iOS Settings, where its notifications are turned on. Elsewhere there is none.
+#[tauri::command]
+pub async fn notify_open_settings<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    #[cfg(target_os = "ios")]
+    return app
+        .run_on_main_thread(|| {
+            use objc2::MainThreadMarker;
+            use objc2_foundation::{NSDictionary, NSURL};
+            use objc2_ui_kit::{UIApplication, UIApplicationOpenSettingsURLString};
+
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let Some(url) = NSURL::URLWithString(unsafe { UIApplicationOpenSettingsURLString }) else {
+                log("reminders: the Settings link is not a URL");
+                return;
+            };
+            log("reminders: opening iOS Settings");
+            unsafe {
+                UIApplication::sharedApplication(mtm).openURL_options_completionHandler(
+                    &url,
+                    &NSDictionary::new(),
+                    None,
+                )
+            };
+        })
+        .map_err(|e| Error::new("notify", e.to_string()));
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err(Error::new("notify", "no notification settings to open here"))
     }
 }
 

@@ -124,6 +124,10 @@ const en = {
   'today.empty': 'Nothing is due today. Add a task below, or press N.',
   'today.upcoming': 'Next 7 days',
   'today.planned': 'Later',
+  'today.remindersOff': 'Reminders can’t show on this device.',
+  'today.remindersAsk': 'Allow notifications to get them here.',
+  'today.remindersDenied': 'Notifications for {product} are off in your phone’s Settings.',
+  'today.allowNotifications': 'Allow notifications',
 
   'inbox.lead': 'Save it now, pick a list later.',
 
@@ -327,6 +331,7 @@ const en = {
   'settings.on': 'On',
   'settings.off': 'Off',
   'settings.allowNotifications': 'Allow',
+  'settings.openSettings': 'Open Settings',
   'settings.reminderTitles': 'Show task titles',
   'settings.reminderTitlesHint': 'Notifications are shown by your system, outside {product}’s encryption. Turn off to only show “Reminder”.',
   'settings.appearance': 'Appearance',

@@ -3927,6 +3927,7 @@ dependencies = [
  "objc2",
  "objc2-background-tasks",
  "objc2-foundation",
+ "objc2-ui-kit",
  "objc2-user-notifications",
  "rcgen",
  "reqwest 0.12.28",

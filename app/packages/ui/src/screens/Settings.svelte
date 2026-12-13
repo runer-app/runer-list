@@ -39,7 +39,9 @@
   const settings = $derived(fromStore(core.settings));
   const clockChoice = $derived(settings.current.clock ?? (deviceHour12() ? '12h' : '24h'));
   let words = $state<{ list: string[]; fresh: boolean } | null>(null);
-  let permission = $state<'granted' | 'denied' | 'prompt' | null>(null);
+  // Read again on every return to the foreground, so a change made in the OS's settings shows here.
+  const notifications = $derived(fromStore(core.notifications));
+  const permission = $derived(notifications.current ?? null);
   let error = $state('');
   const accountName = $derived(fromStore(core.name));
   let name = $state('');
@@ -58,7 +60,7 @@
   });
 
   onMount(() => {
-    void core.notificationPermission().then((p) => (permission = p), () => (permission = null));
+    void core.notificationPermission().catch(() => undefined);
   });
 
   // The device's log, newest first, in local time. Read when Show log is opened.
@@ -169,7 +171,9 @@
         </span>
       </span>
       {#if permission === 'prompt'}
-        <button class="small" onclick={() => void core.requestNotificationPermission().then((p) => (permission = p))}>{t('settings.allowNotifications')}</button>
+        <button class="small" onclick={() => void core.requestNotificationPermission().catch(() => undefined)}>{t('settings.allowNotifications')}</button>
+      {:else if permission === 'denied'}
+        <button class="small" onclick={() => void core.openNotificationSettings().catch(() => undefined)}>{t('settings.openSettings')}</button>
       {:else if permission !== null}
         <span class="state" class:on={permission === 'granted'}>{permission === 'granted' ? t('settings.on') : t('settings.off')}</span>
       {/if}

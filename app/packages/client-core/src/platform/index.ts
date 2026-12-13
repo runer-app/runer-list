@@ -84,6 +84,8 @@ export interface Notifier {
   permission(): Promise<'granted' | 'denied' | 'prompt'>;
   /** Asks the OS (Settings → notifications); the state afterwards. */
   requestPermission(): Promise<'granted' | 'denied' | 'prompt'>;
+  /** Opens the app's page in the OS's settings (iOS); rejects where there is none. */
+  openSettings(): Promise<void>;
 }
 
 export interface PlatformInfo {

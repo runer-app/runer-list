@@ -17,11 +17,11 @@ pub fn wake_pending() -> bool {
     false
 }
 
-/// The webview is done with the wake: iOS may suspend the app again.
+/// The webview is done with the wake: iOS may suspend the app again, once the log has what iOS holds.
 #[tauri::command]
 pub fn wake_done() {
     #[cfg(target_os = "ios")]
-    ios::finish(None, true, "done");
+    crate::notify::log_pending(|| ios::finish(None, true, "done"));
 }
 
 #[cfg(target_os = "ios")]

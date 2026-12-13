@@ -9,6 +9,7 @@
   import { t } from '../messages.js';
   import Capture from '../components/Capture.svelte';
   import Grip from '../components/Grip.svelte';
+  import ReminderHint from '../components/ReminderHint.svelte';
   import TaskRow from '../components/TaskRow.svelte';
 
   /**
@@ -116,6 +117,7 @@
 <p class="date">{date}</p>
 <h1>{t('nav.today')}</h1>
 <p class="lead">{t('today.lead')}</p>
+<ReminderHint {core} />
 
 {#if sections.overdue.length > 0}
   {@render heading(t('task.overdue'), sections.overdue.length, true)}

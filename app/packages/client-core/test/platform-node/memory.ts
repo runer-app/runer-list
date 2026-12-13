@@ -49,9 +49,12 @@ export class MemoryLocalStore implements LocalStore {
 export class RecordingNotifier implements Notifier {
   scheduled: Reminder[] = [];
   calls = 0;
+  /** Times the OS asked the user. */
+  asked = 0;
+  settingsOpened = 0;
   constructor(
     readonly maxPending = 64,
-    private perm: 'granted' | 'denied' | 'prompt' = 'granted',
+    public perm: 'granted' | 'denied' | 'prompt' = 'granted',
   ) {}
   async replaceAll(reminders: Reminder[]) {
     this.calls++;
@@ -60,9 +63,17 @@ export class RecordingNotifier implements Notifier {
   async permission() {
     return this.perm;
   }
+  /** The user allows, unless `answer` says otherwise. */
+  answer: 'granted' | 'denied' = 'granted';
   async requestPermission() {
-    if (this.perm === 'prompt') this.perm = 'granted';
+    if (this.perm === 'prompt') {
+      this.asked++;
+      this.perm = this.answer;
+    }
     return this.perm;
+  }
+  async openSettings() {
+    this.settingsOpened++;
   }
 }
 

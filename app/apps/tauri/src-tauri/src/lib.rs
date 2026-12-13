@@ -224,7 +224,10 @@ pub fn run() {
                 tauri::WindowEvent::Resumed => {
                     debuglog::log("app: to foreground");
                     #[cfg(target_os = "ios")]
-                    notify::log_delivered();
+                    {
+                        notify::log_delivered();
+                        notify::log_pending(|| ());
+                    }
                 }
                 _ => {}
             }
@@ -273,6 +276,7 @@ pub fn run() {
             notify::notify_replace_all,
             notify::notify_permission,
             notify::notify_request_permission,
+            notify::notify_open_settings,
             wake::wake_pending,
             wake::wake_done,
             debuglog::debug_log_append,
