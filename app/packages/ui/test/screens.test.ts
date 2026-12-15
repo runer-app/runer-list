@@ -914,6 +914,26 @@ describe('sharing', () => {
     await waitFor(() => expect(Object.values(value(alice.lists).find((l) => l.id === list)!.names).sort()).toEqual(['Robert', 'Someone']));
   });
 
+  test('the widget’s link opens Today; its setting shows only where there is a widget', async () => {
+    server = new MemoryServer();
+    const saved: unknown[] = [];
+    const p = createMemoryPlatform({ transport: server.transport(), widget: { save: async (s) => void saved.push(s) } });
+    const { core } = await ClientCore.signUp(p, SERVER, 'Someone', OPTS);
+    cores.push(core);
+    const links = new ManualLinkSource();
+    render(Main, { core, signedOut: vi.fn(), links: (cb: (link: string) => void) => links.onLink(cb) });
+
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    const settings = within(screen.getByRole('main'));
+    expect(await settings.findByText('Widget')).toBeTruthy();
+    await fireEvent.click(settings.getAllByRole('switch', { name: /Show task titles/ }).at(-1)!);
+    await waitFor(() => expect(value(core.settings).widgetTitles).toBe(false));
+    expect(value(core.settings).reminderTitles).toBe(true);
+
+    links.open('runer://today');
+    expect(await screen.findByRole('heading', { name: /^Today/ })).toBeTruthy();
+  });
+
   test('an invite link pasted where a list is added opens Join, in the sidebar and on the Lists page', async () => {
     server = new MemoryServer();
     const [alice, bob] = [await person(), await person()];

@@ -15,7 +15,7 @@ import type { AddOptions, AddTaskOptions, Ticked } from '../list/doc.js';
 import type { ListSnapshot } from '../list/item.js';
 import { logReason } from '../log-reason.js';
 import { moveItem } from '../list/move.js';
-import type { Platform } from '../platform/index.js';
+import type { Platform, WidgetSnapshot } from '../platform/index.js';
 import { InviteError, openInvite, type OpenedInvite } from '../invite/join.js';
 import { parseInviteLink } from '../invite/link.js';
 import type { ListId, ListState, PublicIdentity, VaultWarning } from '../platform/vault.js';
@@ -31,7 +31,7 @@ export interface ClientCoreOptions {
   sync?: SyncOptions;
   /** The clock for Today, My tasks and reminders; a test seam. */
   now?: () => Date;
-  /** The UI's words for notifications: the generic title (privacy setting) and the Inbox's name as a body. */
+  /** The UI's words for notifications: the generic title (privacy setting) and the Inbox's name, also the widget's. */
   reminderText?: { generic: string; inbox: string };
   /** Empties the device's log, the last step of a sign-out. */
   clearLog?: () => Promise<void>;
@@ -41,6 +41,8 @@ export interface ClientCoreOptions {
 export interface Settings {
   /** Notifications show the task title and list name (default), or only a generic text. This device only. */
   reminderTitles: boolean;
+  /** The home screen widget shows task titles (default), or only how many tasks are due. This device only. */
+  widgetTitles: boolean;
   /** Times shown on a 12- or 24-hour clock; unset follows the device's language. The same on every device (`AccountSettings`). */
   clock?: '12h' | '24h';
 }
@@ -54,7 +56,7 @@ export type Permission = 'granted' | 'denied' | 'prompt';
 /** Why reminders can't show on this device: the OS hasn't asked yet (`prompt`), or notifications are off in its settings (`denied`). */
 export type ReminderHint = 'prompt' | 'denied';
 
-const DEFAULT_SETTINGS: DeviceSettings = { reminderTitles: true };
+const DEFAULT_SETTINGS: DeviceSettings = { reminderTitles: true, widgetTitles: true };
 /** `LocalStore` table, keyed by the account's vault handle; JSON `StoredDevice`. Not secret: display preferences. */
 const SETTINGS_TABLE = 'settings';
 /** The Inbox document's view order for Today and My tasks (`ListDoc.viewOrder`). */
@@ -173,6 +175,10 @@ export class ClientCore {
   private asking = false;
   /** The last hand-over to the OS, for a wake to wait on. */
   private reminding: Promise<void> = Promise.resolve();
+  /** What the widget was last given, and the last hand-over. */
+  private widgetKey = '';
+  private widgeting: Promise<void> = Promise.resolve();
+  private widgetTheme: string | undefined;
 
   private constructor(
     private readonly account: Account,
@@ -314,6 +320,7 @@ export class ClientCore {
       await this.sync.signOut();
       await this.account.platform.storage.delete(SETTINGS_TABLE, this.account.handle);
       await this.account.platform.notifications.replaceAll([]);
+      await this.account.platform.widget?.save(null);
     } finally {
       await this.opts.clearLog?.();
       this.log('app: signed out');
@@ -345,6 +352,22 @@ export class ClientCore {
     this.queueReminders();
   }
 
+  /** Whether this device has a home screen widget, which `setWidgetTitles` is for. */
+  get hasWidget(): boolean {
+    return this.account.platform.widget !== undefined;
+  }
+
+  /** The privacy setting for the home screen widget; applies at once. */
+  async setWidgetTitles(show: boolean): Promise<void> {
+    await this.saveDevice({ widgetTitles: show });
+  }
+
+  /** The device's theme, which the UI keeps: the widget takes its accent color. */
+  setWidgetTheme(theme: string): void {
+    this.widgetTheme = theme;
+    this.saveWidget();
+  }
+
   /** For every device of the account: here at once, on the others at their next start. Works offline; sent when the server is reached. */
   async setClock(clock: '12h' | '24h'): Promise<void> {
     await this.account.changeSettings({ clock });
@@ -366,6 +389,7 @@ export class ClientCore {
   private showSettings(): void {
     const { clock } = this.account.settings.value;
     this.prefs.set(clock === '12h' || clock === '24h' ? { ...this.device, clock } : this.device);
+    this.saveWidget();
   }
 
   notificationPermission(): Promise<Permission> {
@@ -693,6 +717,35 @@ export class ClientCore {
           };
         }),
     );
+    this.saveWidget();
+  }
+
+  /** After every recompute: hand the widget Today and tomorrow, when that changed. */
+  private saveWidget(): void {
+    const { widget } = this.account.platform;
+    if (widget === undefined || this.closed) return;
+    const tomorrow = addDays(this.day.value, 1);
+    const titles = this.device.widgetTitles;
+    const inbox = this.opts.reminderText?.inbox ?? '';
+    const tasks = [...this.todayRefs.value, ...this.mine.value.upcoming.filter((t) => t.item.due === tomorrow)].map((t) =>
+      titles
+        ? {
+            due: t.item.due!,
+            title: t.item.title,
+            ...(t.item.remindAt !== undefined ? { at: t.item.remindAt } : {}),
+            list: t.listId === this.account.inbox ? inbox : t.listName,
+          }
+        : { due: t.item.due! },
+    );
+    const { clock } = this.prefs.value;
+    const snapshot: WidgetSnapshot = { tasks, ...(titles && clock !== undefined ? { clock } : {}), ...(this.widgetTheme !== undefined ? { theme: this.widgetTheme } : {}) };
+    const key = JSON.stringify(snapshot);
+    if (key === this.widgetKey) return;
+    this.widgetKey = key;
+    this.widgeting = widget.save(snapshot).catch((e: unknown) => {
+      this.widgetKey = '';
+      this.log(`widget: not saved: ${logReason(e)}`);
+    });
   }
 
   /**
@@ -743,7 +796,7 @@ export class ClientCore {
     try {
       await this.sync.wake();
     } finally {
-      await this.reminding;
+      await Promise.all([this.reminding, this.widgeting]);
       this.log('wake: reminders with the OS');
     }
   }

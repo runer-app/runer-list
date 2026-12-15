@@ -88,6 +88,34 @@ export interface Notifier {
   openSettings(): Promise<void>;
 }
 
+/**
+ * What the home screen widget shows: Today in the user's order, then
+ * tomorrow's tasks, so it is still right after midnight. Titles, times,
+ * list names and the clock only when the widget may show titles. It sits
+ * outside the app's encryption.
+ */
+export interface WidgetSnapshot {
+  tasks: {
+    /** `YYYY-MM-DD`. */
+    due: string;
+    title?: string;
+    /** The task's time (`Item.remindAt`), Unix milliseconds. */
+    at?: number;
+    /** The list's name; empty for an untitled list. */
+    list?: string;
+  }[];
+  /** The account's clock setting; unset follows the device. */
+  clock?: '12h' | '24h';
+  /** This device's theme (the UI's name for it), for the widget's accent color. */
+  theme?: string;
+}
+
+/** The home screen widget (iOS). */
+export interface Widget {
+  /** Replaces what the widget shows; `null` deletes it (sign-out). */
+  save(snapshot: WidgetSnapshot | null): Promise<void>;
+}
+
 export interface PlatformInfo {
   kind: 'desktop' | 'ios' | 'android' | 'node';
 }
@@ -99,5 +127,7 @@ export interface Platform {
   links: LinkSource;
   lifecycle: Lifecycle;
   notifications: Notifier;
+  /** Only where there is one (iOS). */
+  widget?: Widget;
   info: PlatformInfo;
 }

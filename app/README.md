@@ -24,8 +24,7 @@ make test          # everything CI runs: fmt, clippy, lint, types, unit tests, t
 make dev           # the desktop app with hot reload, against the compose stack on :8080 (`make up` in ../server); API=<url> for another server
 make dev2          # a second copy beside a running `make dev`, as another account with its own data and keychain entries
                    # (dev builds only; `PROFILE=<name>` for more). To join by link: `make dev2 LINK='<the invite link>'`
-make ios-dev       # the iOS app in the simulator, against API as for dev
-make ios-phone API=<url>   # build and install on the connected iPhone
+make ios-sim       # the iOS app in a simulator (SIM=<name> to choose), against API as for dev; rebuild to see a change
 make build-dev API=<url>   # installers for this OS, as the separate app "runer dev" (build-prod: as the release app); a build never uses the local API
 make design        # the real UI in a browser on sample data (http://localhost:5199), for look-and-feel work; no server needed
 make screenshots   # the marketing screenshots from that preview (dark theme, 1440x900 desktop and 390x844 mobile) into img/marketing/, which is not checked in

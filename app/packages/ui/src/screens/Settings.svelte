@@ -190,6 +190,23 @@
   </div>
 </section>
 
+{#if core.hasWidget}
+  <section>
+    {@render about(t('settings.widget'), t('settings.widgetLead'))}
+    <div class="stack roomy">
+      <label class="setting">
+        <span class="what">
+          <span class="name">{t('settings.widgetTitles')}</span>
+          <span class="muted small-text">{t('settings.widgetTitlesHint')}</span>
+        </span>
+        {#key unsaved}
+          <input class="switch" type="checkbox" role="switch" checked={settings.current.widgetTitles} onchange={(e) => save(() => core.setWidgetTitles(e.currentTarget.checked))} />
+        {/key}
+      </label>
+    </div>
+  </section>
+{/if}
+
 <section>
   {@render about(t('settings.appearance'), t('settings.appearanceLead'))}
   <div class="stack roomy">

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ClientCore, type ClientCoreOptions } from '../src/core/core.js';
-import type { Platform, Transport } from '../src/platform/index.js';
+import type { Platform, Transport, WidgetSnapshot } from '../src/platform/index.js';
 import type { Readable } from '../src/readable.js';
 import { MemoryServer } from './platform-node/memory-server.js';
 import { createMemoryPlatform, ManualLifecycle, RecordingNotifier } from './platform-node/memory.js';
@@ -420,7 +420,7 @@ describe('ClientCore', () => {
       server = new MemoryServer();
       const p = device();
       const { core } = await signedUp(p);
-      expect(value(core.settings)).toEqual({ reminderTitles: true });
+      expect(value(core.settings)).toEqual({ reminderTitles: true, widgetTitles: true });
       await core.setReminderTitles(false);
       core.list(core.inbox).addTask('see the doctor', { remindAt: at });
       const notifier = p.notifications as RecordingNotifier;
@@ -433,7 +433,7 @@ describe('ClientCore', () => {
       const again = restart(p);
       const [back] = await ClientCore.resume(again, OPTS);
       running.push(back!);
-      expect(value(back!.settings)).toEqual({ reminderTitles: false });
+      expect(value(back!.settings)).toEqual({ reminderTitles: false, widgetTitles: true });
       await until('scheduled again', () => (again.notifications as RecordingNotifier).scheduled[0]?.title === 'Påmindelse');
     });
 
@@ -470,6 +470,48 @@ describe('ClientCore', () => {
       await life.wake();
       expect(notifier.scheduled).toEqual([{ id: `${a.inbox}:${id}`, at: new Date(at), title: 'water the plants', body: 'Indbakke' }]);
       await until('offline again', () => value(b.connection) === 'offline');
+    });
+
+    test('the widget gets Today in the user’s order, then tomorrow, with times, lists and the clock; dates only with titles off, and the theme; nothing after sign-out', async () => {
+      server = new MemoryServer();
+      const saved: (WidgetSnapshot | null)[] = [];
+      const p = createMemoryPlatform({ transport: server.transport(), widget: { save: async (s) => void saved.push(s) } });
+      const { core } = await signedUp(p);
+      expect(core.hasWidget).toBe(true);
+      const inbox = core.list(core.inbox);
+      const late = inbox.addTask('file taxes', { due: '2026-10-01' });
+      const now = inbox.addTask('call the plumber', { due: TODAY });
+      const work = await core.createList('Work');
+      const nine = new Date(2026, 9, 3, 9, 0).getTime();
+      core.list(work).addTask('stand-up', { due: '2026-10-03', remindAt: nine });
+      inbox.addTask('next week', { due: '2026-10-09' });
+      inbox.addTask('someday');
+      core.setTaskOrder([now, late]);
+      await core.setClock('24h');
+      await until('saved', () => saved.at(-1)?.tasks.length === 3 && saved.at(-1)?.tasks[0]?.title === 'call the plumber' && saved.at(-1)?.clock === '24h');
+      expect(saved.at(-1)).toEqual({
+        tasks: [
+          { due: TODAY, title: 'call the plumber', list: 'Indbakke' },
+          { due: '2026-10-01', title: 'file taxes', list: 'Indbakke' },
+          { due: '2026-10-03', title: 'stand-up', at: nine, list: 'Work' },
+        ],
+        clock: '24h',
+      });
+
+      const writes = saved.length;
+      inbox.addNote('not a task');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(saved).toHaveLength(writes); // nothing changed for the widget
+
+      await core.setWidgetTitles(false);
+      expect(value(core.settings).widgetTitles).toBe(false);
+      expect(saved.at(-1)).toEqual({ tasks: [{ due: TODAY }, { due: '2026-10-01' }, { due: '2026-10-03' }] });
+      core.setWidgetTheme('harbor'); // the theme is no secret: kept with counts only
+      expect(saved.at(-1)).toEqual({ tasks: [{ due: TODAY }, { due: '2026-10-01' }, { due: '2026-10-03' }], theme: 'harbor' });
+
+      await core.signOut();
+      running.splice(running.indexOf(core), 1);
+      expect(saved.at(-1)).toBeNull();
     });
 
     describe('on a phone without the permission', () => {

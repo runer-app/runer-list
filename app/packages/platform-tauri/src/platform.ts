@@ -151,6 +151,8 @@ export function createTauriPlatform(server: string, ipc: Ipc = tauriIpc): Platfo
     links: new TauriLinks(ipc),
     lifecycle: kind === 'desktop' ? new WindowLifecycle(ipc) : new PageLifecycle(ipc),
     notifications: new TauriNotifier(ipc),
+    // The home screen widget's file (`widget.rs`).
+    ...(kind === 'ios' ? { widget: { save: (snapshot) => ipc.invoke<void>('widget_save', { snapshot }) } } : {}),
     info: { kind },
   };
 }

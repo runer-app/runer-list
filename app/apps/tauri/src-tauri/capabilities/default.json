@@ -61,6 +61,7 @@
     "allow-notify-open-settings",
     "allow-wake-pending",
     "allow-wake-done",
+    "allow-widget-save",
     "allow-debug-log-append",
     "allow-debug-log-read",
     "allow-debug-log-clear",

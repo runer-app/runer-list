@@ -48,6 +48,7 @@ const COMMANDS: &[&str] = &[
     "notify_open_settings",
     "wake_pending",
     "wake_done",
+    "widget_save",
     "debug_log_append",
     "debug_log_read",
     "debug_log_clear",

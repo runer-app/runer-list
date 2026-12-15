@@ -14,7 +14,7 @@ import { getVersion } from '@tauri-apps/api/app';
 /** Must equal the server's PUBLIC_URL. Set VITE_RUNER_SERVER at build time to change it. */
 const DEFAULT_SERVER: string = import.meta.env['VITE_RUNER_SERVER'] ?? 'http://localhost:8080';
 
-// `tauri dev`, and debug builds (`make ios-phone`): the log also goes to the console.
+// `tauri dev`, and debug builds (`make ios-sim`): the log also goes to the console.
 const debug = import.meta.env.DEV || import.meta.env['TAURI_ENV_DEBUG'] === 'true';
 
 /** To the device's log (Settings → Support → Show log). */

@@ -5,6 +5,7 @@
   import { fromStore } from 'svelte/store';
   import { clock, deviceHour12 } from '../clock.svelte.js';
   import { day } from '../day.svelte.js';
+  import { appearance } from '../appearance.svelte.js';
   import { limitMessage, t } from '../messages.js';
   import type { View } from '../view.js';
   import Icon from '../components/Icon.svelte';
@@ -45,7 +46,7 @@
     signedOut: () => void;
     /** An invite link that arrived before there was an account. */
     pendingLink?: string | null;
-    /** Invite links opened while the app runs. */
+    /** Links opened while the app runs: invites, and Today from the widget. */
     links?: ((cb: (link: string) => void) => () => void) | undefined;
     /** Debug builds: the device's log, under Settings. */
     debugLog?: DebugLog | undefined;
@@ -63,6 +64,7 @@
 
   let due = $state<{ title: string; body?: string | null } | null>(null);
   onMount(() => onReminder?.((r) => (due = r)));
+  $effect(() => core.setWidgetTheme(appearance.theme));
 
   let view = $state<View>({ name: 'today' });
   /** The task open in the side panel, beside whatever page is showing. */
@@ -138,9 +140,12 @@
     if (selected !== null && gone(selected.list)) selected = null;
   });
 
+  /** The home screen widget opens Today (`runer://today`); any other link is an invite. */
+  const linkView = (link: string): View => (/^runer:\/\/today\b/.test(link) ? { name: 'today' } : { name: 'join', link });
+
   onMount(() => {
-    if (pendingLink !== null) view = { name: 'join', link: pendingLink };
-    return links?.((link) => go({ name: 'join', link }));
+    if (pendingLink !== null) view = linkView(pendingLink);
+    return links?.((link) => go(linkView(link)));
   });
 </script>
 

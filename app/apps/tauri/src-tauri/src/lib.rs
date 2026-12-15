@@ -14,6 +14,7 @@ mod store;
 mod update;
 mod vault;
 mod wake;
+mod widget;
 mod wire;
 
 use tauri::{Emitter, Manager};
@@ -279,6 +280,7 @@ pub fn run() {
             notify::notify_open_settings,
             wake::wake_pending,
             wake::wake_done,
+            widget::widget_save,
             debuglog::debug_log_append,
             debuglog::debug_log_read,
             debuglog::debug_log_clear,

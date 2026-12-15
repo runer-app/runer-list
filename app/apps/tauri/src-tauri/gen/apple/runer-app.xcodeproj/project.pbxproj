@@ -21,7 +21,35 @@
 		FB4EA8B5D191154483E22D53 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CAFFC44D25E09F2F78550C52 /* CoreGraphics.framework */; };
 		FB68DB4CBE82AD56ABDE554A /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 889216807084CDC2D98149F2 /* main.mm */; };
 		1C0A1C0A1C0A1C0A1C0A1C0B /* Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */; };
+		7D0A00000000000000000006 /* WidgetFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D0A00000000000000000001 /* WidgetFile.swift */; };
+		7D0A00000000000000000007 /* WidgetFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D0A00000000000000000001 /* WidgetFile.swift */; };
+		7D0A00000000000000000008 /* TodayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D0A00000000000000000002 /* TodayWidget.swift */; };
+		7D0A00000000000000000009 /* runer-widget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7D0A00000000000000000005 /* runer-widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		7D0A00000000000000000011 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 29C7B9D2F2E526C089AD2E6D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7D0A0000000000000000000B;
+			remoteInfo = "runer-widget";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7D0A0000000000000000000F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7D0A00000000000000000009 /* runer-widget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		02C874CB3BFEAE56BFCF4CF3 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -50,6 +78,11 @@
 		F31E0AB0F24516C4B6A71B62 /* runer-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "runer-app_iOS.entitlements"; sourceTree = "<group>"; };
 		F88A4ABF75EF84E25D6D495E /* device.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = device.rs; sourceTree = "<group>"; };
 		1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = Icon.icon; path = ../../icons/Icon.icon; sourceTree = "<group>"; };
+		7D0A00000000000000000001 /* WidgetFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetFile.swift; sourceTree = "<group>"; };
+		7D0A00000000000000000002 /* TodayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayWidget.swift; sourceTree = "<group>"; };
+		7D0A00000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7D0A00000000000000000004 /* runer-widget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "runer-widget.entitlements"; sourceTree = "<group>"; };
+		7D0A00000000000000000005 /* runer-widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "runer-widget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -66,6 +99,13 @@
 				1E8B66B0D0F4C994377D9299 /* Security.framework in Frameworks */,
 				EE2FA7C4A6417C425307EFAD /* UIKit.framework in Frameworks */,
 				504F6985B8265956AFB61D91 /* WebKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7D0A0000000000000000000D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -125,6 +165,7 @@
 			isa = PBXGroup;
 			children = (
 				62EB711ACD9E89581913AFC9 /* runer.app */,
+				7D0A00000000000000000005 /* runer-widget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -137,6 +178,7 @@
 				1C0A1C0A1C0A1C0A1C0A1C0A /* Icon.icon */,
 				02C874CB3BFEAE56BFCF4CF3 /* LaunchScreen.storyboard */,
 				1FEFA7866D1C2F50778ACECB /* runer-app_iOS */,
+				7D0A0000000000000000000A /* runer-widget */,
 				8E1C39B599DE5AF0D2A585FE /* Externals */,
 				1E93BE5E5A9F69ABB7EB47D3 /* Sources */,
 				D8CE659A1E6C37C0CEEF4F85 /* src */,
@@ -169,6 +211,17 @@
 			path = bindings;
 			sourceTree = "<group>";
 		};
+		7D0A0000000000000000000A /* runer-widget */ = {
+			isa = PBXGroup;
+			children = (
+				7D0A00000000000000000002 /* TodayWidget.swift */,
+				7D0A00000000000000000001 /* WidgetFile.swift */,
+				7D0A00000000000000000003 /* Info.plist */,
+				7D0A00000000000000000004 /* runer-widget.entitlements */,
+			);
+			path = "runer-widget";
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -180,10 +233,12 @@
 				5CBB84377515E56B0359F3FB /* Sources */,
 				E6105E58AA2B8D3828A4AAC7 /* Resources */,
 				2F050E19ADFF58BBBD9B7567 /* Frameworks */,
+				7D0A0000000000000000000F /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7D0A00000000000000000010 /* PBXTargetDependency */,
 			);
 			name = "runer-app_iOS";
 			packageProductDependencies = (
@@ -191,6 +246,25 @@
 			productName = "runer-app_iOS";
 			productReference = 62EB711ACD9E89581913AFC9 /* runer.app */;
 			productType = "com.apple.product-type.application";
+		};
+		7D0A0000000000000000000B /* runer-widget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7D0A00000000000000000012 /* Build configuration list for PBXNativeTarget "runer-widget" */;
+			buildPhases = (
+				7D0A0000000000000000000C /* Sources */,
+				7D0A0000000000000000000D /* Frameworks */,
+				7D0A0000000000000000000E /* The app's version */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "runer-widget";
+			packageProductDependencies = (
+			);
+			productName = "runer-widget";
+			productReference = 7D0A00000000000000000005 /* runer-widget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -216,6 +290,7 @@
 			projectRoot = "";
 			targets = (
 				55AC7566FF9C0249655B6B65 /* runer-app_iOS */,
+				7D0A0000000000000000000B /* runer-widget */,
 			);
 		};
 /* End PBXProject section */
@@ -256,6 +331,26 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nnpm run -- tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\n# Xcode 27, Release: make swift-rs's helper symbols linkable again.\nfor lib in \"${SRCROOT}\"/Externals/*/\"${CONFIGURATION}\"/libapp.a; do \"${SRCROOT}/../../scripts/ios-swift-helpers.sh\" \"$lib\"; done\n";
 		};
+		7D0A0000000000000000000E /* The app's version */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/runer-app_iOS/Info.plist",
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "The app's version";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# An extension must carry its app's version, which the Tauri CLI writes into the app's Info.plist.\nset -e\nfor key in CFBundleShortVersionString CFBundleVersion; do\n  /usr/libexec/PlistBuddy -c \"Set :$key $(/usr/libexec/PlistBuddy -c \"Print :$key\" \"$SRCROOT/runer-app_iOS/Info.plist\")\" \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\ndone\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -264,10 +359,28 @@
 			buildActionMask = 2147483647;
 			files = (
 				FB68DB4CBE82AD56ABDE554A /* main.mm in Sources */,
+				7D0A00000000000000000006 /* WidgetFile.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7D0A0000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7D0A00000000000000000008 /* TodayWidget.swift in Sources */,
+				7D0A00000000000000000007 /* WidgetFile.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7D0A00000000000000000010 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7D0A0000000000000000000B /* runer-widget */;
+			targetProxy = 7D0A00000000000000000011 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		8C8747BB003726F79F9E1055 /* release */ = {
@@ -475,6 +588,52 @@
 			};
 			name = debug;
 		};
+		7D0A00000000000000000013 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = "runer-widget/runer-widget.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = "GA2VD8932H";
+				INFOPLIST_FILE = "runer-widget/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list.widget;
+				PRODUCT_NAME = "runer-widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = debug;
+		};
+		7D0A00000000000000000014 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = "runer-widget/runer-widget.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = "GA2VD8932H";
+				INFOPLIST_FILE = "runer-widget/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list.widget;
+				PRODUCT_NAME = "runer-widget";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -492,6 +651,15 @@
 			buildConfigurations = (
 				A83E2530D330D4D84E7A3CD3 /* debug */,
 				D02839A917B136E98E224A70 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		7D0A00000000000000000012 /* Build configuration list for PBXNativeTarget "runer-widget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D0A00000000000000000013 /* debug */,
+				7D0A00000000000000000014 /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;

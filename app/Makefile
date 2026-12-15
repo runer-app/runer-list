@@ -1,6 +1,6 @@
-.PHONY: help install dev dev2 ios-dev ios-phone ios-log build-dev build-prod macos-icon design screenshots test
+.PHONY: help install dev dev2 ios-sim build-dev build-prod macos-icon design screenshots test
 
-# API is the server the app talks to and must equal its PUBLIC_URL. dev and ios-dev fall back to the local compose
+# API is the server the app talks to and must equal its PUBLIC_URL. dev and ios-sim fall back to the local compose
 # stack; builds never do, so they need API set.
 LOCAL_API := http://localhost:8080
 
@@ -9,11 +9,8 @@ LOCAL_API := http://localhost:8080
 # release's macOS 26 icon (macos-icon), so macOS shows their icon.icns.
 DEV_CONFIG = '{"identifier":"app.runer.list.dev","productName":"runer dev","bundle":{"icon":["icons-dev/32x32.png","icons-dev/128x128.png","icons-dev/128x128@2x.png","icons-dev/icon.icns","icons-dev/icon.ico"],"macOS":{"files":null,"infoPlist":null}}}'
 
-# iOS gets its own dev server port, so it runs beside `make dev` (5173).
-IOS_CONFIG = '{"build":{"devUrl":"http://localhost:5174","beforeDevCommand":"npm run dev -- --port 5174"}}'
-
-# The paired iPhone's UDID, over USB or Wi-Fi.
-PHONE = $$(xcrun devicectl list devices | sed -nE 's/.* ([0-9A-F-]+) \(UDID\) +(connected|available).*physical.*/\1/p' | head -1)
+# The simulator ios-sim runs in: SIM=<name> as `xcrun simctl list devices available` shows it, or the first iPhone there.
+SIM_ID = $$(xcrun simctl list devices available | sed -nE '/^ +$(or $(SIM),iPhone.*) \(/ s/.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)
 
 help: ## list targets (default)
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -28,19 +25,15 @@ dev: ## desktop app with hot reload, against API (the local compose stack by def
 dev2: ## a second copy beside a running dev, as another account (PROFILE=two); join with LINK='<invite link>'
 	RUNER_PROFILE=$(or $(PROFILE),two) RUNER_LINK='$(LINK)' target/debug/runer-app
 
-ios-dev: ## iOS app in the simulator, against API (the local compose stack by default); ARGS=--open for Xcode
-	VITE_RUNER_SERVER=$(or $(API),$(LOCAL_API)) npm run tauri -w @runer/app -- ios dev $(ARGS) --config $(IOS_CONFIG)
-
-ios-phone: ## build and install on the connected iPhone, against API (required: the phone can't reach localhost)
-	VITE_RUNER_SERVER=$(API) npm run tauri -w @runer/app -- ios build --debug
-	xcrun devicectl device install app apps/tauri/src-tauri/gen/apple/build/arm64/runer.ipa --device "$(PHONE)"
-
-# Copying the file doesn't launch or attach to the app, so background refresh behaves as without it.
-ios-log: ## print the debug log of the ios-phone build, copied from the phone
-	@d=$$(mktemp -d) && trap 'rm -r $$d' EXIT && \
-		xcrun devicectl device copy from --device "$(PHONE)" --domain-type appDataContainer --domain-identifier app.runer.list \
-			--source "Library/Application Support/app.runer.list/debug.log" --destination $$d/log > /dev/null && \
-		perl -MPOSIX -pe 's/^(\d+)\d{3} /strftime("%F %T ", localtime $$1)/e' $$d/log
+ios-sim: ## iOS app in a simulator (SIM=<name>, default the first iPhone), against API (the local compose stack by default); never the phone
+	VITE_RUNER_SERVER=$(or $(API),$(LOCAL_API)) npm run tauri -w @runer/app -- ios build --debug --target aarch64-sim
+	@# The build writes the version into Info.plist; put the checked-in file back.
+	git checkout -- apps/tauri/src-tauri/gen/apple/runer-app_iOS/Info.plist
+	@id="$(SIM_ID)" && test -n "$$id" || { echo "no available simulator named '$(SIM)'"; exit 1; } && \
+		{ xcrun simctl boot "$$id" 2>/dev/null || true; } && \
+		{ open -a Simulator 2>/dev/null || open -a DeviceHub; } && \
+		xcrun simctl install "$$id" apps/tauri/src-tauri/gen/apple/build/arm64-sim/runer.app && \
+		xcrun simctl launch "$$id" app.runer.list
 
 build-dev: ## installers for this OS as the separate app "runer dev", against API (required)
 	VITE_RUNER_SERVER=$(API) npm run app:build -- --config $(DEV_CONFIG)

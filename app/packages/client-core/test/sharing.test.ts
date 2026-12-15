@@ -262,20 +262,20 @@ describe('sharing', () => {
     const { core: phone, accountKeyWords } = await ClientCore.signUp(platform, SERVER, 'Anna', OPTS);
     const other = createMemoryPlatform({ transport: server.transport() });
     const laptop = (await ClientCore.signIn(other, SERVER, accountKeyWords, OPTS))!;
-    expect(value(laptop.settings)).toEqual({ reminderTitles: true });
+    expect(value(laptop.settings)).toEqual({ reminderTitles: true, widgetTitles: true });
 
     await phone.stop();
     server.offline = true;
     const [offline] = await ClientCore.resume(platform, OPTS);
     await offline!.setClock('24h');
     await offline!.setReminderTitles(false);
-    expect(value(offline!.settings)).toEqual({ reminderTitles: false, clock: '24h' });
+    expect(value(offline!.settings)).toEqual({ reminderTitles: false, widgetTitles: true, clock: '24h' });
     await offline!.stop();
 
     server.offline = false;
     const [back] = await ClientCore.resume(platform, OPTS);
     running.push(back!);
-    expect(value(back!.settings)).toEqual({ reminderTitles: false, clock: '24h' });
+    expect(value(back!.settings)).toEqual({ reminderTitles: false, widgetTitles: true, clock: '24h' });
     await laptop.stop();
     let again: ClientCore | undefined;
     await until('the laptop has the clock after a start', async () => {
@@ -285,7 +285,7 @@ describe('sharing', () => {
       return value(again!.settings).clock === '24h';
     });
     running.push(again!);
-    expect(value(again!.settings)).toEqual({ reminderTitles: true, clock: '24h' });
+    expect(value(again!.settings)).toEqual({ reminderTitles: true, widgetTitles: true, clock: '24h' });
   });
 
   test('a known contact is added directly, and removed with a new epoch', async () => {

@@ -188,7 +188,7 @@ The server URL is part of the account, so one user can be on several servers. In
 - **No name** shows as "Member 3FA2" (four hex digits of the signing key), the same on every device.
 - **Names are untrusted.** They're cleaned again wherever they're read (`ListDoc.people`, `openInvite`). The `people` map is ordinary shared content, so a modified client could overwrite someone's entry; the safety code is the real check.
 - **Invites carry the owner's name** (`owner_name`, E2EE §6.1), so Join can say "Anna invited you to a list". A link itself has no name.
-- **The reminder privacy setting** is per device (§7.2).
+- **The reminder and widget privacy settings** are per device (§7.2, §6.5).
 
 ---
 
@@ -204,6 +204,7 @@ interface Platform {
   links: LinkSource;            // incoming invite links
   lifecycle: Lifecycle;         // foreground/background, online/offline
   notifications: Notifier;      // local reminders
+  widget?: Widget;              // the home screen widget's file (iOS only)
   info: { kind: 'desktop' | 'ios' | 'android' | 'node' };
 }
 
@@ -241,6 +242,7 @@ interface Notifier {
 | `links` | `tauri-plugin-deep-link` (§6.3) | Direct call |
 | `lifecycle` | Window focus, `online`; app foreground on mobile | Manual |
 | `notifications` | `tauri-plugin-notification`; iOS limit 64 | Recorder |
+| `widget` | iOS only: the `widget_save` command (§6.5) | None, or a recorder |
 
 ---
 
@@ -305,7 +307,8 @@ sequenceDiagram
 | `net` commands (`reqwest`, `tokio-tungstenite`, rustls with aws-lc-rs) | `Transport`. Own cookie jar per server origin, so the `Secure` cookie also reaches an `http://` dev server; in memory only |
 | `vault` commands | `runer-vault` on the keychain and its own SQLite file. Bytes cross IPC as base64url. Without a keychain every call fails with `Storage` and the UI says why |
 | `notify` commands | Desktop: the plugin shows notifications at once, so Rust keeps the schedule and fires each reminder while the app runs |
-| `tauri-plugin-deep-link` | `runer://join` and, on iOS, universal links to `/join`, forwarded as the `runer://link` event; `links_initial` |
+| `widget` command | iOS: writes the home screen widget's file (§6.5); elsewhere does nothing |
+| `tauri-plugin-deep-link` | `runer://join`, `runer://today` (the widget) and, on iOS, universal links to `/join`, forwarded as the `runer://link` event; `links_initial` |
 | `tauri-plugin-updater` | Desktop; registered only when the release workflow adds `plugins.updater`, so a local build never updates itself. Checked at start from Rust, which verifies the download's signature; macOS and Linux install it at once, Windows keeps it. The `runer://update-ready` event shows "Restart to update", and `update_restart` (refused until then) installs it on Windows and restarts. No other updater command reaches the webview |
 | `tauri-plugin-single-instance` | Desktop: a second launch hands over to the running app |
 | `tauri-plugin-opener` | Used only from Rust: `open_site` opens runer.app's privacy or support page, by name, so the webview can't pass a URL |
@@ -343,6 +346,18 @@ sequenceDiagram
 
 Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.conf.json`), iOS 18.6 (set in `app/apps/tauri/src-tauri/gen/apple/project.yml`), Windows 10 with Evergreen WebView2, Android API 24, Linux with `webkit2gtk-4.1`. Raise one only when the UI needs it.
 
+### 6.5 The iOS widget
+
+A home screen widget, small and medium (no lock screen), shows Today: the overdue and today's tasks that are the user's, in the order they dragged them into (§3.6), and how many are overdue. Each row shows the title, the time for a task due today and, on the medium widget, the list. It is read-only, and a tap opens the app on Today (`runer://today`).
+
+- **The file.** After every recompute that changes it, `ClientCore` hands the platform's `widget` a snapshot: Today, then tomorrow's tasks, each with its date and, unless the setting is off, its title, time and list name (the UI's name for the Inbox), and the account's clock setting; also the device's theme, which the UI hands the core (`setWidgetTheme`). Rust (`src/widget.rs`) parses it, so only that shape is written, and `RunerWidgetFile` (`gen/apple/runer-widget/WidgetFile.swift`) writes `today.json` into the App Group container `group.app.runer.list` and tells WidgetKit to reload. Sign-out deletes the file.
+- **Midnight.** The widget (`runer-widget`, bundle id `app.runer.list.widget`, `TodayWidget.swift`) picks the tasks due on or before the current date from the file, and redraws at midnight, so tomorrow's tasks move up without the app. Days later it shows what it last had, until the app or a background refresh (§5.1) runs.
+- **Privacy setting.** "Show task titles" under Settings → Widget, per device (`LocalStore` table `settings`, like the reminder setting, §7.2), on by default. Off, the file holds dates only and the widget shows counts.
+- **At rest** the file is plaintext outside the app's encryption, with Data Protection `completeUntilFirstUserAuthentication` (readable once the phone was unlocked after a restart, so the widget draws on a locked phone). It holds no keys or ids: only due dates, the theme's name and, with titles on, titles, times, list names and the clock setting.
+- **Colors.** "Today" takes the theme's accent, in the phone's light or dark mode (the widget doesn't follow the app's own light/dark choice). The widget can't read `theme.css`, so `TodayWidget.swift` repeats each theme's `--accent`: a theme or accent change updates both.
+- **Version.** An extension must carry its app's version; a build phase copies it from the app's `Info.plist`, which the Tauri CLI writes.
+- **The Xcode project is edited by hand.** `project.yml` doesn't regenerate `project.pbxproj` as it is (xcodegen names the product differently and drops what the Tauri CLI wrote), so the widget target lives in `project.pbxproj` only.
+
 ---
 
 ## 7. UI (`packages/ui`)
@@ -369,7 +384,7 @@ Minimums: macOS 14 (`minimumSystemVersion` in `app/apps/tauri/src-tauri/tauri.co
 | Task detail | Done, title, description, date (with optional time), repeat (none, daily, weekly with its weekdays, monthly with its day, yearly; every n of them; stop), assignee (this list's members), list. A done task has no repeat row |
 | Share list | Owner only. Members, known contacts, link invite, pending invites (revoke), one "Show safety codes" line, remove ("keeps what they've already seen") |
 | Join | Shows the list and inviter's name from the package, then sign in or up, then join |
-| Settings | Name, show/change account key, notifications, appearance, time format; Support: Report a problem, links to runer.app's support and privacy pages, and the device's log under Show log; Advanced: the sync server ("Runer" on the build's default server, otherwise its host), sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
+| Settings | Name, show/change account key, notifications, the widget (iOS, §6.5), appearance, time format; Support: Report a problem, links to runer.app's support and privacy pages, and the device's log under Show log; Advanced: the sync server ("Runer" on the build's default server, otherwise its host), sign out, delete account (`ClientCore.deleteAccount`: leaves others' lists, then `DELETE /v1/account`, which deletes the account and the lists it owns at once, with no undo) |
 | Help | What can be typed, from the parser's own examples |
 | Security warnings | Banner and detail for every `SecurityWarning` (§3.3) |
 | New-device notice | Banner on every screen until dismissed (§5) |
@@ -428,10 +443,11 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 | Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
 | Device settings: reminder privacy, a dismissed reminder hint (table `settings`, key `<handle>`) | `LocalStore`, plain JSON; never synced |
 | Yjs documents, search index, Today, My tasks | Memory only |
+| The widget's snapshot (`today.json`): Today and tomorrow: due dates and, unless the widget's setting is off, titles, times and list names | iOS: App Group container `group.app.runer.list`, plaintext, Data Protection `completeUntilFirstUserAuthentication` (§6.5). The only plaintext content at rest |
 | Scheduled reminders | OS notification store, plaintext (§7.2) |
 | The log (`debug.log`, at most 256 KB; `debug.ids`, the ids behind its labels) | App data directory, plaintext; holds no content |
 
-The vault store is a SQLite file written from Rust (memory in Node); TypeScript can't read or roll it back. Sign-out (`Sync.signOut`) deletes the account from the vault, all its `LocalStore` rows and its scheduled notifications, and empties the log.
+The vault store is a SQLite file written from Rust (memory in Node); TypeScript can't read or roll it back. Sign-out (`Sync.signOut`) deletes the account from the vault, all its `LocalStore` rows, its scheduled notifications and the widget's file, and empties the log.
 
 The log says what the app did, so a problem on someone's device can be read there: start, version and OS kind, foreground and background, sign-in and sign-out, the sync's connection and catch-up, updates, every step of a reminder, uncaught errors and panics. It stays on the device; Settings → Support → Show log shows it with Copy and Clear. Report a problem (`report_problem` in `lib.rs`) opens a mail draft to support with the app version, platform, sync server and the log's newest lines, read in Rust and trimmed so the `mailto:` link stays under 2,000 characters; the app sends nothing, the user sends the mail or not. When the mail app can't be opened, Settings shows the address with Copy. It holds events, counts and durations. Content, list names, keys, invite ids and the account key never reach it; `debuglog.rs` replaces anything shaped like an id with a label that means something only within this log (`list-1`), errors are reduced to a code or fixed text (`logReason`), and reminder lines hold no title, list or absolute time.
 

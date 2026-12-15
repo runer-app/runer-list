@@ -99,7 +99,7 @@ Sessions expire after 30 days idle and 180 days absolute; the client silently re
 - In the app's local database, encrypted under the device cache key: identity keys, list keys, each account's device id (§3.4), and the **encrypted** server messages (with their `seq`), never plaintext.
 - Never the session cookie: it lives in memory, so every start logs in again.
 
-Plaintext document state and the search index exist only in memory and are rebuilt at startup.
+Plaintext document state and the search index exist only in memory and are rebuilt at startup. Two things leave the app's encryption on purpose, both on the device only: scheduled reminders in the OS's notification store, and on iOS the home screen widget's file, the user's tasks due today and tomorrow (due dates with titles, times and list names, or dates only if the user turns titles off; and the app's theme), in the app's shared App Group container with Data Protection `completeUntilFirstUserAuthentication`. Neither holds keys or reaches the server.
 
 ---
 
