@@ -1,0 +1,7 @@
+# Read by `cargo audit`.
+[advisories]
+ignore = [
+  # glib 0.18 `VariantStrIter` is unsound. It comes only through Tauri's Linux
+  # stack (gtk-rs 0.18), which Tauri 2 pins; the app never calls that iterator.
+  "RUSTSEC-2024-0429",
+]

@@ -1,5 +1,5 @@
-# When app/, server/ or protocol/ changes: lint, types, formatting, the unit
-# tests and the e2e suite against the real server.
+# When app/, server/ or protocol/ changes: dependency audit, lint, types,
+# formatting, the unit tests and the e2e suite against the real server.
 name: app-ci
 
 on:
@@ -39,6 +39,11 @@ jobs:
           workspaces: app
       - run: sudo apt-get update && sudo apt-get install -y $TAURI_DEPS
       - run: npm ci
+      # Known vulnerabilities in the dependencies fail the build (ignores, with
+      # reasons, in .cargo/audit.toml).
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit
+      - run: npm audit --omit=dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: npm run lint
