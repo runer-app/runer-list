@@ -70,7 +70,6 @@ func run() error {
 		return err
 	}
 	go daily(ctx, purgeSessions(pool))
-	go daily(ctx, logStats(pool, plan))
 
 	// Blocks until ctx is cancelled, then shuts down gracefully (10s).
 	return echo.StartConfig{
@@ -119,24 +118,5 @@ func purgeSessions(pool *pgxpool.Pool) func(context.Context) {
 			return
 		}
 		slog.Info("retention purge complete", "sessions", report.Sessions)
-	}
-}
-
-// logStats logs one line of totals over the whole database (docs/self-hosting.md).
-func logStats(pool *pgxpool.Pool, plan limits.Plan) func(context.Context) {
-	return func(ctx context.Context) {
-		s, err := store.ReadStats(ctx, pool, plan)
-		if err != nil {
-			slog.Error("stats failed", "error", err)
-			return
-		}
-		slog.Info("stats",
-			"accounts", s.Accounts, "accounts_new_24h", s.AccountsNew24h,
-			"active_24h", s.Active24h, "active_7d", s.Active7d, "active_30d", s.Active30d,
-			"lists", s.Lists, "lists_new_24h", s.ListsNew24h, "lists_shared", s.ListsShared,
-			"devices", s.Devices,
-			"invites_sent_24h", s.InvitesSent, "invites_accepted_24h", s.InvitesTaken,
-			"accounts_at_list_limit", s.AccountsAtListLimit, "lists_at_member_limit", s.ListsAtMemberLimit,
-			"list_writes_24h", s.ListWrites24h)
 	}
 }
