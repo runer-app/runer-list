@@ -100,6 +100,9 @@ const en = {
   'editor.move': 'Move',
   'editor.moveHint': 'Drag to move · Alt+↑/↓ from the keyboard',
   'editor.turnInto': 'Turn into',
+  'editor.deleteQuestion': 'Delete this block?',
+  'editor.deleteWarning': 'Only this block is removed; the lines around it stay. This can’t be undone.',
+  'editor.deleteConfirm': 'Delete block',
 
   'slash.title': 'Insert',
   'slash.task': 'Task',
@@ -116,6 +119,7 @@ const en = {
   'slash.numbers': 'Numbered list',
   'slash.quote': 'Quote',
   'slash.divider': 'Divider',
+  'slash.delete': 'Delete',
   'slash.none': 'Nothing matches',
 
   'today.lead': 'Tasks dated today, from every list, show up here.',

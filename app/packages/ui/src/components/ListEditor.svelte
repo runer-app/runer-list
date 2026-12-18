@@ -8,9 +8,10 @@
   import { hasMarks, lineShortcut, parseInline, parseLines, serializeLines, type Line, type LineType, type Span } from '../markdown.js';
   import { t, type MessageKey } from '../messages.js';
   import { personName, type Names } from '../people.js';
+  import Confirm from './Confirm.svelte';
   import Grip from './Grip.svelte';
   import Icon from './Icon.svelte';
-  import SlashMenu, { CHOICES, type SlashChoice } from './SlashMenu.svelte';
+  import SlashMenu, { CHOICES, DELETE, type SlashChoice } from './SlashMenu.svelte';
 
   /**
    * A list edited in place, like a page.
@@ -100,7 +101,8 @@
   const menuOpen = $derived(menuFor !== null || typedMenu);
   const menuChoices = $derived.by(() => {
     const q = menuFor !== null ? '' : current.slice(1).toLowerCase();
-    return CHOICES.filter((c) => q === '' || t(c.label).toLowerCase().includes(q) || c.id.startsWith(q));
+    const found = CHOICES.filter((c) => q === '' || t(c.label).toLowerCase().includes(q) || c.id.startsWith(q));
+    return menuFor !== null ? [...found, DELETE] : found;
   });
 
   // --- reading the list as it is now (handlers run before the next render) ----
@@ -538,6 +540,10 @@
     const key = menuFor ?? focused;
     const fromBadge = menuFor !== null;
     menuFor = null;
+    if (c.action === 'delete') {
+      if (key !== null) deleting = key;
+      return;
+    }
     if (key === DRAFT) {
       if (c.line === null) moveTo(DRAFT, '');
       else textAt(draftIndex, linesFor(c.line));
@@ -571,6 +577,33 @@
     }
     draftAt = at;
     moveTo(DRAFT, '');
+  }
+
+  /** The line the badge menu's Delete was chosen for, while its confirmation is up. */
+  let deleting = $state<string | null>(null);
+  let deleted = false;
+
+  /** Removes just that line; the lines around it stay, and a note left with nothing goes. Focus goes to a neighbour. */
+  function deleteLine() {
+    const row = rows.find((r) => r.key === deleting);
+    if (row?.kind !== 'line') return;
+    deleted = true;
+    const lines = linesOf(row.item);
+    const id = row.item.id;
+    const at = rowIndex(row.key);
+    const side = rows.slice(0, at).reverse().find((r) => r.kind !== 'other' && r.key !== DRAFT) ?? rows.slice(at + 1).find((r) => r.kind !== 'other');
+    focused = null;
+    lines.splice(row.line, 1);
+    writeNote(id, lines);
+    if (lines.length > 0) void focusRow(lineKey(id, Math.min(row.line, lines.length - 1)));
+    else void focusRow(rows.slice(at + 1).find((r) => r.kind !== 'other')?.key ?? side?.key);
+  }
+
+  function deleteClosed() {
+    const key = deleting;
+    deleting = null;
+    if (!deleted && key !== null) void focusRow(key);
+    deleted = false;
   }
 
   // --- rearranging: drag a block by its handle, or Alt+↑/↓ -------------------
@@ -815,7 +848,7 @@
             ></textarea>
           {/if}
         </div>
-        {#if menuOpen && (menuFor === row.key || (menuFor === null && focused === row.key))}<SlashMenu choices={menuChoices} active={menuActive} {choose} />{/if}
+        {#if menuOpen && (menuFor === row.key || (menuFor === null && focused === row.key))}<SlashMenu choices={menuChoices} active={menuActive} {choose} anchor={menuFor === row.key ? 'badge' : 'row'} />{/if}
       </div>
     {:else}
       <!-- A type from a newer version: shown as text, kept as it is. -->
@@ -826,6 +859,16 @@
       </div>
     {/if}
   {/each}
+  <Confirm
+    look="none"
+    asking={deleting !== null}
+    label={t('slash.delete')}
+    question={t('editor.deleteQuestion')}
+    warning={t('editor.deleteWarning')}
+    confirmLabel={t('editor.deleteConfirm')}
+    run={deleteLine}
+    onclose={deleteClosed}
+  />
   <button class="tail" class:drop={dropGap === blockRows.length} tabindex="-1" aria-hidden="true" onclick={() => void focusRow(DRAFT, 'end')}></button>
 </div>
 

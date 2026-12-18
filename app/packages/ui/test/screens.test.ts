@@ -276,6 +276,49 @@ describe('the list editor', () => {
     );
   });
 
+  test('the badge menu deletes just that block, after a confirmation; a typed / menu has no Delete', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const id = await openList(core, 'Notes');
+    core.list(id).addNote('one\ntwo\nthree');
+
+    const badges = await screen.findAllByRole('button', { name: 'Turn into' });
+    await fireEvent.click(badges[1]!);
+    const menu = screen.getByRole('listbox', { name: 'Insert' });
+    const options = within(menu).getAllByRole('option');
+    expect(options[options.length - 1]!.textContent).toContain('Delete');
+
+    // Cancelling keeps the block.
+    await fireEvent.click(within(menu).getByRole('option', { name: /Delete/ }));
+    const ask = await screen.findByRole('alertdialog', { name: 'Delete this block?' });
+    await fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(shape(core, id)).toEqual([['note', 'one\ntwo\nthree']]);
+
+    // Confirming removes only that line.
+    await fireEvent.click((await screen.findAllByRole('button', { name: 'Turn into' }))[1]!);
+    await fireEvent.click(within(screen.getByRole('listbox', { name: 'Insert' })).getByRole('option', { name: /Delete/ }));
+    await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete block' }));
+    await waitFor(() => expect(shape(core, id)).toEqual([['note', 'one\nthree']]));
+
+    // The last line takes the note with it.
+    for (const left of ['three', null]) {
+      await fireEvent.click(screen.getAllByRole('button', { name: 'Turn into' })[0]!);
+      await fireEvent.click(within(screen.getByRole('listbox', { name: 'Insert' })).getByRole('option', { name: /Delete/ }));
+      await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete block' }));
+      await waitFor(() => expect(shape(core, id)).toEqual(left === null ? [] : [['note', left]]));
+    }
+  });
+
+  test('a typed / menu has no Delete', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    await openList(core, 'Notes');
+    await startTyping();
+    await type('/', '');
+    const menu = await screen.findByRole('listbox', { name: 'Insert' });
+    expect(within(menu).queryByRole('option', { name: /Delete/ })).toBeNull();
+  });
+
   test('Alt+↓ and the drag handle move blocks; lines regroup into texts around the tasks', async () => {
     server = new MemoryServer();
     const core = await person();

@@ -11,7 +11,9 @@
     hint: string;
     /** `null` for a task. */
     line: LineType | null;
-    group: 'add' | 'format';
+    group: 'add' | 'format' | 'danger';
+    /** Not a type: an action on the line (only the badge menu offers it). */
+    action?: 'delete';
   }
 
   export const CHOICES: SlashChoice[] = [
@@ -25,23 +27,56 @@
     { id: 'quote', label: 'slash.quote', glyph: '”', hint: '>', line: 'quote', group: 'format' },
     { id: 'divider', label: 'slash.divider', glyph: '—', hint: '---', line: 'hr', group: 'format' },
   ];
+
+  /** Removes the line the badge belongs to. Last in the badge menu, on its own. */
+  export const DELETE: SlashChoice = { id: 'delete', label: 'slash.delete', glyph: '×', hint: '', line: null, group: 'danger', action: 'delete' };
 </script>
 
 <script lang="ts">
   import { t } from '../messages.js';
 
   /** The `/` menu, for the keyboard and the pointer. The text field keeps focus throughout. */
-  let { choices, active, choose }: { choices: SlashChoice[]; active: number; choose: (c: SlashChoice) => void } = $props();
+  let {
+    choices,
+    active,
+    choose,
+    anchor = 'row',
+  }: {
+    choices: SlashChoice[];
+    active: number;
+    choose: (c: SlashChoice) => void;
+    /** Under the whole row (a typed `/`), or by the type badge on the row's first line. */
+    anchor?: 'row' | 'badge';
+  } = $props();
+
+  let el: HTMLElement | undefined = $state();
+  let up = $state(false);
+  let room = $state(420);
+
+  /** Opens above when it doesn't fit below in the window and there is more room above; and never taller than the room it has. */
+  $effect(() => {
+    void choices.length;
+    const row = el?.offsetParent;
+    if (!el || !row) return;
+    const r = row.getBoundingClientRect();
+    const line = parseFloat(getComputedStyle(row).getPropertyValue('--line')) || 30;
+    const below = window.innerHeight - (r.top + (anchor === 'badge' ? line : r.height)) - 4;
+    const above = r.top - 4;
+    const wanted = Math.min(el.scrollHeight + 2, 420);
+    up = wanted > below && above > below;
+    room = Math.max(120, Math.min(420, (up ? above : below) - 8));
+  });
 </script>
 
-<div class="menu" role="listbox" aria-label={t('slash.title')}>
+<div class="menu" class:by-badge={anchor === 'badge'} class:up role="listbox" aria-label={t('slash.title')} bind:this={el} style:max-height="{room}px">
   {#each choices as c, i (c.id)}
     {#if i === 0 || choices[i - 1]!.group !== c.group}
       {#if i > 0}<div class="sep" role="presentation"></div>{/if}
-      <div class="group" role="presentation">{t(c.group === 'add' ? 'slash.add' : 'slash.format')}</div>
+      {#if c.group !== 'danger'}<div class="group" role="presentation">{t(c.group === 'add' ? 'slash.add' : 'slash.format')}</div>{/if}
     {/if}
     <div
       class="choice"
+      class:danger={c.group === 'danger'}
       class:active={i === active}
       role="option"
       tabindex="-1"
@@ -69,7 +104,6 @@
     top: calc(100% + 4px);
     left: 30px;
     width: 296px;
-    max-height: 420px;
     overflow-y: auto;
     padding: 6px 6px 0;
     border: 1px solid var(--border);
@@ -79,6 +113,15 @@
       0 16px 40px rgb(8 6 12 / 0.55),
       0 2px 6px rgb(8 6 12 / 0.4);
     font-size: 14px;
+  }
+  /* By the badge: just under it, or just above the row when there is no room below. */
+  .menu.by-badge {
+    top: calc(var(--line, 30px) + 4px);
+    left: 0;
+  }
+  .menu.up {
+    top: auto;
+    bottom: calc(100% + 4px);
   }
   .group {
     padding: 6px 10px 4px;
@@ -109,12 +152,23 @@
   .choice:hover {
     background: var(--accent-soft);
   }
+  .choice.danger {
+    color: var(--danger);
+  }
+  .choice.danger.active,
+  .choice.danger:hover {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+  }
   .glyph {
     width: 22px;
     text-align: center;
     color: var(--text-muted);
     font-size: 13px;
     font-weight: 600;
+  }
+  .danger .glyph,
+  .danger.active .glyph {
+    color: inherit;
   }
   .active .glyph {
     color: var(--accent-soft-text);

@@ -21,6 +21,8 @@
     confirmLabel,
     run,
     look = 'button',
+    asking = $bindable(false),
+    onclose,
   }: {
     label: string;
     question?: string;
@@ -31,10 +33,14 @@
     person?: { id: string; initial: string };
     confirmLabel: string;
     run: () => Promise<void> | void;
-    look?: 'button' | 'text' | 'link' | 'outline';
+    look?: 'button' | 'text' | 'link' | 'outline' | 'none';
+    /** Whether the dialog is up; bind it to open the dialog from elsewhere (`look="none"` has no button of its own). */
+    asking?: boolean;
+    /** The dialog went away, by cancel or after `run`. */
+    onclose?: () => void;
   } = $props();
 
-  let asking = $state(false);
+
   let busy = $state(false);
   let error = $state('');
   let opener: HTMLElement | null = null;
@@ -49,6 +55,7 @@
     if (busy) return;
     asking = false;
     opener?.focus();
+    onclose?.();
   }
 
   async function go() {
@@ -70,7 +77,7 @@
 
 {#if look === 'button'}
   <Button variant="quiet" onclick={() => (asking = true)}>{label}</Button>
-{:else}
+{:else if look !== 'none'}
   <button class="trigger {look}" onclick={ask}>{label}</button>
 {/if}
 

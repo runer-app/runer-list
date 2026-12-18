@@ -271,6 +271,61 @@ for (const theme of THEMES) {
   }
 }
 
+test('the block menu opens by the badge of a long paragraph, a typed / under the row, and upwards without room below', async () => {
+  const page = await open(0, 390);
+  page.setDefaultTimeout(5000);
+  await page.locator('.lists-tab').click();
+  await openList(page, 'Weekend trip');
+  const row = page.locator('.row.line').first();
+  const box = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!;
+  const rowBox = await box(row);
+  assert.ok(rowBox.height > 45, `the paragraph wraps (${rowBox.height}px)`);
+
+  // From the badge: right under it, not under the whole paragraph.
+  await row.hover();
+  await row.locator('.badge').click();
+  let menu = row.getByRole('listbox');
+  const badge = await box(row.locator('.badge'));
+  const under = await box(menu);
+  assert.ok(Math.abs(under.y - (badge.y + badge.height)) < 12, `menu at ${under.y}, badge ends ${badge.y + badge.height}`);
+  assert.ok(under.y < rowBox.y + rowBox.height - 10, 'inside the paragraph, not under it');
+  assert.ok(await menu.getByRole('option', { name: 'Delete' }).isVisible());
+  await page.keyboard.press('Escape');
+
+  // Typed /: under the row.
+  await row.locator('textarea, .text').first().click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('/');
+  menu = row.getByRole('listbox');
+  const typed = await box(menu);
+  const rowNow = await box(row);
+  assert.ok(Math.abs(typed.y - (rowNow.y + rowNow.height)) < 12, `typed menu at ${typed.y}, row ends ${rowNow.y + rowNow.height}`);
+  assert.equal(await menu.getByRole('option', { name: 'Delete' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.close();
+
+  // No room below: it opens upwards, and stays inside the window.
+  const short = await browsers[0]!.newPage({ viewport: { width: 390, height: 520 } });
+  short.setDefaultTimeout(5000);
+  await short.goto(url);
+  await short.locator('.lists-tab').click();
+  await openList(short, 'Weekend trip');
+  const last = short.locator('.row.line').last();
+  // Room to scroll, so the row can sit near the bottom of the window.
+  await short.addStyleTag({ content: 'body::after { content: ""; display: block; height: 1200px; }' });
+  await last.evaluate((el) => {
+    const scroller = [document.scrollingElement!, ...document.querySelectorAll<HTMLElement>('main, .content, section')].find((e) => e.scrollHeight > e.clientHeight)!;
+    scroller.scrollBy(0, el.getBoundingClientRect().top - (window.innerHeight - 90));
+  });
+  await last.hover();
+  await last.locator('.badge').click();
+  const up = await box(last.getByRole('listbox'));
+  const lastBadge = await box(last.locator('.badge'));
+  assert.ok(up.y + up.height <= lastBadge.y + 1, `menu ends ${up.y + up.height}, badge starts ${lastBadge.y}`);
+  assert.ok(up.y >= 0, `menu starts at ${up.y}`);
+  await short.close();
+});
+
 test('on an iPhone: the drag handles and the calendar stay on screen', async () => {
   const context = await browsers[1]!.newContext(devices['iPhone 15']);
   const page = await context.newPage();
