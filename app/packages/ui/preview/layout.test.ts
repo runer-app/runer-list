@@ -294,7 +294,7 @@ test('the block menu opens by the badge of a long paragraph, a typed / under the
 
   // Typed /: under the row.
   await row.locator('textarea, .text').first().click();
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type('/');
   menu = row.getByRole('listbox');
   const typed = await box(menu);
