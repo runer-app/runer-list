@@ -114,7 +114,7 @@ jobs:
         with:
           projectPath: app/apps/tauri
           tagName: app-v__VERSION__
-          releaseName: runer v__VERSION__
+          releaseName: Runer v__VERSION__
           releaseDraft: true
           uploadUpdaterJson: true
           args: ${{ matrix.args }}

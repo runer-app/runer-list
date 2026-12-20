@@ -19,7 +19,7 @@
 /* The logo's blocks: brand colours, the same in every theme, solid so they don't take on the background. Teal is too faint on light. */
 :root,
 [data-mode='dark'] {
-  --logo-grid: #463d58;
+  --logo-grid: #53486f;
   --logo-lit: #7ccfd6;
 }
 [data-mode='light'] {

@@ -10,7 +10,7 @@ configs:
 settingGroups:
   app:
     base:
-      PRODUCT_NAME: runer
+      PRODUCT_NAME: Runer
       PRODUCT_BUNDLE_IDENTIFIER: app.runer.list
 targetTemplates:
   app:

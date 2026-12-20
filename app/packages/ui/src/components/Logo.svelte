@@ -11,7 +11,7 @@
 <span class="logo" style:font-size="{size}px">
   <svg class="mark" viewBox="8 8 48 48" aria-hidden="true">
     {#each { length: 16 }, i}
-      <rect x={8 + (i % 4) * 13} y={8 + Math.floor(i / 4) * 13} width="9" height="9" rx="3" class:lit={LIT.includes(i)} />
+      <rect x={8 + (i % 4) * 13} y={8 + Math.floor(i / 4) * 13} width="9" height="9" rx="4.5" class:lit={LIT.includes(i)} />
     {/each}
   </svg>{PRODUCT_NAME}<span class="dot">.</span>
 </span>

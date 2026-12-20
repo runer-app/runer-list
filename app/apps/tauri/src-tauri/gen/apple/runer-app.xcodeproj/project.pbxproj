@@ -61,7 +61,7 @@
 		6143B80C4C578C82376AB12F /* store.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = store.rs; sourceTree = "<group>"; };
 		61EA1D3AEE032D59B18AF4F9 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		626F4ABDEFA57F4A38E389B6 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
-		62EB711ACD9E89581913AFC9 /* runer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = runer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		62EB711ACD9E89581913AFC9 /* Runer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Runer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		74725F7048A29B81276C0DA2 /* vault.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = vault.rs; sourceTree = "<group>"; };
 		7B0FD74E5BEC5CA56A999582 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		820B661F7396EEDE2150AF5C /* lib.rs */ = {isa = PBXFileReference; lastKnownFileType = text; path = lib.rs; sourceTree = "<group>"; };
@@ -164,7 +164,7 @@
 		8EBA910E85E539CE7EA5DBAB /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				62EB711ACD9E89581913AFC9 /* runer.app */,
+				62EB711ACD9E89581913AFC9 /* Runer.app */,
 				7D0A00000000000000000005 /* runer-widget.appex */,
 			);
 			name = Products;
@@ -244,7 +244,7 @@
 			packageProductDependencies = (
 			);
 			productName = "runer-app_iOS";
-			productReference = 62EB711ACD9E89581913AFC9 /* runer.app */;
+			productReference = 62EB711ACD9E89581913AFC9 /* Runer.app */;
 			productType = "com.apple.product-type.application";
 		};
 		7D0A0000000000000000000B /* runer-widget */ = {
@@ -419,7 +419,7 @@
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list;
-				PRODUCT_NAME = "runer";
+				PRODUCT_NAME = "Runer";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
@@ -581,7 +581,7 @@
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list;
-				PRODUCT_NAME = "runer";
+				PRODUCT_NAME = "Runer";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;

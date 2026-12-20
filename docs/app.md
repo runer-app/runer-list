@@ -489,6 +489,6 @@ A rename or a fork touches only these places. Changing the label prefix changes 
 | Label prefix `runer/v1/` | `crates/runer-crypto/src/labels.rs`, then regenerate `protocol/vectors`; the server has its own copy |
 | Link scheme `runer` | `APP_SCHEME` in `packages/client-core/src/invite/link.ts`; `plugins.deep-link` in `tauri.conf.json`; the server's `/join` page |
 | App id `app.runer.list` | `identifier` in `tauri.conf.json`; `DEV_CONFIG` in `Makefile` and `.cargo/run-signed.sh` (`app.runer.list.dev`); `apps/tauri/src-tauri/gen/apple` |
-| Product name `runer` | `PRODUCT_NAME` in `packages/ui/src/product.ts`; `productName` and window `title` in `tauri.conf.json`; `apps/tauri/index.html` |
+| Product name `Runer` | `PRODUCT_NAME` in `packages/ui/src/product.ts`; `productName` and window `title` in `tauri.conf.json`; `apps/tauri/index.html` |
 
-Dev builds are a separate app (`app.runer.list.dev`, "runer dev") with their own data and keychain entries. `RUNER_PROFILE=<name>` gives a debug build its own data directory and keychain service, so `make dev2` runs a second account beside the first.
+Dev builds are a separate app (`app.runer.list.dev`, "Runer dev") with their own data and keychain entries. `RUNER_PROFILE=<name>` gives a debug build its own data directory and keychain service, so `make dev2` runs a second account beside the first.

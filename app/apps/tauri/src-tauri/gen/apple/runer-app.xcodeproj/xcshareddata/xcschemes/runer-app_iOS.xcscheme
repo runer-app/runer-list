@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "55AC7566FF9C0249655B6B65"
-               BuildableName = "runer.app"
+               BuildableName = "Runer.app"
                BlueprintName = "runer-app_iOS"
                ReferencedContainer = "container:runer-app.xcodeproj">
             </BuildableReference>
@@ -31,7 +31,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "55AC7566FF9C0249655B6B65"
-            BuildableName = "runer.app"
+            BuildableName = "Runer.app"
             BlueprintName = "runer-app_iOS"
             ReferencedContainer = "container:runer-app.xcodeproj">
          </BuildableReference>
@@ -66,7 +66,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "55AC7566FF9C0249655B6B65"
-            BuildableName = "runer.app"
+            BuildableName = "Runer.app"
             BlueprintName = "runer-app_iOS"
             ReferencedContainer = "container:runer-app.xcodeproj">
          </BuildableReference>
@@ -95,7 +95,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "55AC7566FF9C0249655B6B65"
-            BuildableName = "runer.app"
+            BuildableName = "Runer.app"
             BlueprintName = "runer-app_iOS"
             ReferencedContainer = "container:runer-app.xcodeproj">
          </BuildableReference>

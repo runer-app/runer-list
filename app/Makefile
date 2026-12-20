@@ -7,7 +7,7 @@ LOCAL_API := http://localhost:8080
 # Dev builds are their own app, so they install and keep their data and keychain entries beside the release.
 # Their icon carries a DEV band (img/runer-icon-macos-dev.svg; regenerate with `tauri icon`), and they leave out the
 # release's macOS 26 icon (macos-icon), so macOS shows their icon.icns.
-DEV_CONFIG = '{"identifier":"app.runer.list.dev","productName":"runer dev","bundle":{"icon":["icons-dev/32x32.png","icons-dev/128x128.png","icons-dev/128x128@2x.png","icons-dev/icon.icns","icons-dev/icon.ico"],"macOS":{"files":null,"infoPlist":null}}}'
+DEV_CONFIG = '{"identifier":"app.runer.list.dev","productName":"Runer dev","bundle":{"windows":{"wix":{"upgradeCode":"e594ba29-fd9f-5f00-be96-3384dc3b0bf7"}},"icon":["icons-dev/32x32.png","icons-dev/128x128.png","icons-dev/128x128@2x.png","icons-dev/icon.icns","icons-dev/icon.ico"],"macOS":{"files":null,"infoPlist":null}}}'
 
 # The simulator ios-sim runs in: SIM=<name> as `xcrun simctl list devices available` shows it, or the first iPhone there.
 SIM_ID = $$(xcrun simctl list devices available | sed -nE '/^ +$(or $(SIM),iPhone.*) \(/ s/.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)
@@ -32,10 +32,10 @@ ios-sim: ## iOS app in a simulator (SIM=<name>, default the first iPhone), again
 	@id="$(SIM_ID)" && test -n "$$id" || { echo "no available simulator named '$(SIM)'"; exit 1; } && \
 		{ xcrun simctl boot "$$id" 2>/dev/null || true; } && \
 		{ open -a Simulator 2>/dev/null || open -a DeviceHub; } && \
-		xcrun simctl install "$$id" apps/tauri/src-tauri/gen/apple/build/arm64-sim/runer.app && \
+		xcrun simctl install "$$id" apps/tauri/src-tauri/gen/apple/build/arm64-sim/Runer.app && \
 		xcrun simctl launch "$$id" app.runer.list
 
-build-dev: ## installers for this OS as the separate app "runer dev", against API (required)
+build-dev: ## installers for this OS as the separate app "Runer dev", against API (required)
 	VITE_RUNER_SERVER=$(API) npm run app:build -- --config $(DEV_CONFIG)
 
 build-prod: ## installers for this OS as the release app, against API (required)
