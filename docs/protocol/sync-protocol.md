@@ -57,6 +57,7 @@ Every frame is `{ "t": "<type>", … }`. `cid` is a client-chosen id that correl
 | `ack` | `cid, seq` | The client's update/snapshot was persisted. |
 | `error` | `cid?, code, detail?` | §5. With `cid`, it applies to that frame only. |
 | `group` | `group, head_seq` | A list was created, its membership log grew, or it was deleted. Sent live to members and at connect for every list. The client fetches the log over HTTP and re-verifies. |
+| `settings` | `gen` | The account's sealed settings were written and are now at `settings_gen` `gen`. Sent live to every connection of the account, the writer's included; it carries no settings. A client holding an older `gen` fetches them over HTTP (`GET /v1/account`) and opens them as at any other fetch; the frame decides nothing. Older servers don't send it: clients also fetch at every connection. |
 | `bye` | `reason` | The server is closing. `session-revoked` (logout, rekey elsewhere, account deleted, expiry): log in again; a refused login means the device is signed out. `remove` / `leave`: reconnect and refetch lists. |
 
 ---

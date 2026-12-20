@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { Account } from '../src/account/account.js';
 import { toBase64url } from '../src/base64url.js';
 import type { Platform, Transport } from '../src/platform/index.js';
@@ -42,12 +42,96 @@ describe('account settings', () => {
     const b = await signIn(server, words);
     expect(b.settings.value).toEqual({ v: 1, clock: '24h' });
 
-    // No push: the first device hears of the second one's change when it next asks.
+    // Without a connection there is no bell: the first device hears of the second one's change when it next asks.
     await b.changeSettings({ clock: '12h' });
     await b.syncSettings();
     expect(a.settings.value.clock).toBe('24h');
     await a.syncSettings();
     expect(a.settings.value.clock).toBe('12h');
+  });
+
+  test('the theme and the two privacy settings go to the server and to a second device like the others', async () => {
+    const server = new MemoryServer();
+    const { account: a, words } = await Account.signUp(device(server.transport()), SERVER);
+    await a.changeSettings({ theme: 'harbor', reminderTitles: false, widgetTitles: false });
+    await a.syncSettings();
+    const b = await signIn(server, words);
+    expect(b.settings.value).toEqual({ v: 1, theme: 'harbor', reminderTitles: false, widgetTitles: false });
+    await b.changeSettings({ theme: 'ember', reminderTitles: true });
+    await b.syncSettings();
+    await a.syncSettings();
+    expect(a.settings.value).toEqual({ v: 1, theme: 'ember', reminderTitles: true, widgetTitles: false });
+  });
+
+  test("a device's old values go to an account without them, once; an account's own values are kept, also when this device's copy is stale", async () => {
+    const server = new MemoryServer();
+    const p = device(server.transport());
+    const { account: a, words } = await Account.signUp(p, SERVER);
+    const b = await signIn(server, words);
+
+    await a.handOver({ theme: 'harbor', reminderTitles: false });
+    expect(a.settings.value).toEqual({ v: 1, theme: 'harbor', reminderTitles: false });
+    await b.syncSettings();
+    expect(b.settings.value).toEqual({ v: 1, theme: 'harbor', reminderTitles: false });
+
+    // The other device changes the theme; this one restarts offline with its old copy and offers its old values again.
+    await b.changeSettings({ theme: 'ember' });
+    await b.syncSettings();
+    server.offline = true;
+    const [stale] = await Account.resume(restart(p, server.transport()));
+    expect(stale!.settings.value.theme).toBe('harbor');
+    await expect(stale!.handOver({ theme: 'default', reminderTitles: true, widgetTitles: false })).rejects.toThrow('offline');
+    server.offline = false;
+    await stale!.syncSettings();
+    // Only what the account had no value for was taken.
+    expect(stale!.settings.value).toEqual({ v: 1, theme: 'ember', reminderTitles: false, widgetTitles: false });
+    await b.syncSettings();
+    expect(b.settings.value).toEqual({ v: 1, theme: 'ember', reminderTitles: false, widgetTitles: false });
+
+    // Taken once: nothing is offered again.
+    const { settings_gen } = await stale!.request<{ settings_gen: number }>('GET', '/v1/account');
+    await stale!.syncSettings();
+    expect((await stale!.request<{ settings_gen: number }>('GET', '/v1/account')).settings_gen).toBe(settings_gen);
+  });
+
+  test('a `settings` frame fetches only for a newer settings_gen, and a flood of them makes few fetches', async () => {
+    const server = new MemoryServer();
+    const { account: a, words } = await Account.signUp(device(server.transport()), SERVER);
+    const inner = server.transport();
+    let fetches = 0;
+    const b = await signIn(server, words, {
+      ...inner,
+      request: (method, path, body) => {
+        if (method === 'GET' && path === '/v1/account') fetches++;
+        return inner.request(method, path, body);
+      },
+    });
+    fetches = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      // Not newer than what it holds: nothing to fetch.
+      b.settingsChanged(0);
+      b.settingsChanged(Number.NaN);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetches).toBe(0);
+
+      await a.changeSettings({ theme: 'ember' });
+      await a.syncSettings();
+      b.settingsChanged(1);
+      await vi.waitFor(() => expect(b.settings.value.theme).toBe('ember'));
+      expect(fetches).toBe(1);
+
+      // A hundred frames in a row: one more fetch, at the end of the window.
+      await a.changeSettings({ theme: 'harbor' });
+      await a.syncSettings();
+      for (let i = 0; i < 100; i++) b.settingsChanged(2 + i);
+      expect(fetches).toBe(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.waitFor(() => expect(b.settings.value.theme).toBe('harbor'));
+      expect(fetches).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('a change made offline survives a restart and is sent once the server is back', async () => {

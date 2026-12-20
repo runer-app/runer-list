@@ -77,7 +77,8 @@ interface Bundle {
 /**
  * Settings that are the same on every device of the account (E2EE §3.3).
  * The server keeps them sealed (`settings_sealed`) and can't read them. What
- * belongs to one device (its notifications) stays in that device's store.
+ * belongs to one device (light or dark, the notification permission) stays
+ * in that device's store.
  */
 export interface AccountSettings {
   /** The format's version. */
@@ -90,11 +91,17 @@ export interface AccountSettings {
    * information about an account, so the name lives here, sealed.
    */
   name?: string;
+  /** The UI's color theme, by name; one this app doesn't know (a newer app's) counts as unset. */
+  theme?: string;
+  /** Notifications show the task title and list name; `false` shows a generic text. Unset means shown. */
+  reminderTitles?: boolean;
+  /** The home screen widget shows task titles; `false` shows only how many are due. Unset means shown. */
+  widgetTitles?: boolean;
   /** What a newer app keeps here: carried along and sent back as it came. */
   [field: string]: unknown;
 }
 
-export type AccountSettingsChange = Partial<Pick<AccountSettings, 'clock' | 'name'>>;
+export type AccountSettingsChange = Partial<Pick<AccountSettings, 'clock' | 'name' | 'theme' | 'reminderTitles' | 'widgetTitles'>>;
 
 const SETTINGS_VERSION = 1;
 /** `LocalStore` tables, by vault handle, both sealed as for the server: the settings as this device has them, and a change the server hasn't taken yet. */
@@ -103,6 +110,8 @@ const UNSENT_SETTINGS_TABLE = 'account-settings-unsent';
 /** How often a write that lost the race to another device is tried again. */
 const SETTINGS_RETRIES = 3;
 const SETTINGS_RETRY_MS = 30_000;
+/** At most one fetch in this long for `settings` frames, however many arrive. */
+const SETTINGS_SIGNAL_MS = 3_000;
 
 /** What `notices` holds: news from a log, a list this account can no longer open (named as this device last saw it), or one made here that waits for room. */
 export type Notice =
@@ -140,6 +149,13 @@ export class Account {
   /** What `changeSettings` changed and the server hasn't taken yet. */
   private unsentSettings: AccountSettingsChange | null = null;
   private settingsRetry: ReturnType<typeof setTimeout> | undefined;
+  /** What `handOver` was given and no exchange has taken yet. */
+  private handOvers: AccountSettingsChange = {};
+  /** The server's `settings_gen` as of the settings this device last fetched or wrote. */
+  private settingsGen = 0;
+  /** `settingsChanged`: when the last fetch it started began, and the one waiting for the window to pass. */
+  private signalFetchedAt = -Infinity;
+  private signalTimer: ReturnType<typeof setTimeout> | undefined;
   /** One exchange with the server at a time, and one write to the local store at a time. */
   private settingsExchange: Promise<void> = Promise.resolve();
   private settingsSaved: Promise<void> = Promise.resolve();
@@ -324,6 +340,36 @@ export class Account {
     this.sendSettings();
   }
 
+  /**
+   * Values this device kept itself before they followed the account. The
+   * next exchange with the server gives each one to the account only if the
+   * account has none: one it already has is kept, also when this device's
+   * copy of the settings is older than the server's. Not kept: the caller
+   * holds them until `settings` has the field, and offers them at each start.
+   */
+  handOver(values: AccountSettingsChange): Promise<void> {
+    this.handOvers = { ...this.handOvers, ...values };
+    return this.syncSettings();
+  }
+
+  /**
+   * The server says the settings are now at `gen` (a `settings` frame):
+   * fetches them when that is newer than what this device holds, at most
+   * once every few seconds. The fetched blob is opened and checked as at any
+   * other fetch; `gen` itself decides nothing.
+   */
+  settingsChanged(gen: number): void {
+    if (!(gen > this.settingsGen) || this.signedOut || this.signalTimer !== undefined) return;
+    const wait = this.signalFetchedAt + SETTINGS_SIGNAL_MS - Date.now();
+    const fetch = () => {
+      this.signalTimer = undefined;
+      this.signalFetchedAt = Date.now();
+      if (!this.signedOut) this.syncSettings().catch(() => undefined);
+    };
+    if (wait <= 0) fetch();
+    else this.signalTimer = setTimeout(fetch, wait);
+  }
+
   /** A connection can outlast a network blip, so this can't wait for the next one. */
   private sendSettings(): void {
     clearTimeout(this.settingsRetry);
@@ -335,9 +381,10 @@ export class Account {
 
   /**
    * Brings this device and the server in line: takes the settings as the
-   * server has them (another device may have changed them; there is no push,
-   * so this is when it arrives), and sends a change made here on top of
-   * them. Needs the server.
+   * server has them (another device may have changed them: this is when it
+   * arrives, at a connection, a foreground or a `settings` frame), and sends
+   * a change made here, and what `handOver` offers, on top of them. Needs
+   * the server.
    */
   syncSettings(): Promise<void> {
     const run = this.settingsExchange.then(() => this.exchangeSettings());
@@ -352,25 +399,40 @@ export class Account {
         '/v1/account',
       );
       this.showNewDevices(r.new_devices ?? []);
+      const gen = r.settings_gen ?? 0;
       // A blob that doesn't open is ignored, and replaced by the next change.
       const theirs = r.settings_sealed ? await this.openSettings(fromBase64url(r.settings_sealed)) : null;
       const unsent = this.unsentSettings;
-      if (unsent === null) {
+      const offered = this.handOvers;
+      const given = Object.fromEntries(
+        Object.entries(offered).filter(([k, v]) => v !== undefined && theirs?.[k] === undefined && unsent?.[k as keyof AccountSettingsChange] === undefined),
+      ) as AccountSettingsChange;
+      if (unsent === null && Object.keys(given).length === 0) {
+        if (this.handOvers === offered) this.handOvers = {};
+        this.settingsGen = Math.max(this.settingsGen, gen);
         if (theirs !== null) await this.keepSettings(theirs, null);
         return;
       }
       // The server can't merge what it can't read: our change goes on top of what it has, fields we don't know included.
-      const next = { ...(theirs ?? { v: SETTINGS_VERSION }), ...unsent };
+      const next = { ...(theirs ?? { v: SETTINGS_VERSION }), ...given, ...unsent };
       const sealed = await this.platform.vault.sealAccountSettings(this.handle, JSON.stringify(next));
+      let written: number;
       try {
-        await this.request('PUT', '/v1/account/settings', { settings_sealed: toBase64url(sealed), settings_gen: r.settings_gen ?? 0 });
+        ({ settings_gen: written } = await this.request<{ settings_gen: number }>('PUT', '/v1/account/settings', {
+          settings_sealed: toBase64url(sealed),
+          settings_gen: gen,
+        }));
       } catch (e) {
         // Another device wrote first (a stale `settings_gen`): fetch its settings and reapply ours.
         if (e instanceof ApiError && e.status === 409 && lost < SETTINGS_RETRIES) continue;
         throw e;
       }
+      if (this.handOvers === offered) this.handOvers = {};
       // A change made while this one was on its way stays unsent, for the exchange it queued.
-      if (this.unsentSettings === unsent) await this.keepSettings(next, null);
+      if (this.unsentSettings === unsent) {
+        this.settingsGen = Math.max(this.settingsGen, written);
+        await this.keepSettings(next, null);
+      }
       return;
     }
   }
@@ -486,6 +548,8 @@ export class Account {
   async signOut(): Promise<void> {
     await this.platform.transport.request('POST', '/v1/auth/logout').catch(() => undefined);
     this.signedOut = true;
+    clearTimeout(this.signalTimer);
+    clearTimeout(this.settingsRetry);
     await this.settingsSaved.catch(() => undefined);
     await this.platform.storage.delete(SETTINGS_TABLE, this.handle);
     await this.platform.storage.delete(UNSENT_SETTINGS_TABLE, this.handle);

@@ -121,13 +121,14 @@ describe('sharing', () => {
     const names = (core: ClientCore) => value(core.lists).find((l) => l.id === list)?.names ?? {};
     await until('Bob sees Alice by name', () => names(bob)[alice.me] === 'Alice');
 
-    // Settings aren't pushed: when Alice clears the name on one device, her other one still has "Alice" until its next start.
+    // A server from before the `settings` frame doesn't ring: when Alice clears the name on one device, her other one still has "Alice" until it next fetches.
     const laptop = (await ClientCore.signIn(createMemoryPlatform({ transport: server.transport() }), SERVER, await alice.showAccountKey(), OPTS))!;
     running.push(laptop);
     await until('the laptop has the list', () => names(laptop)[alice.me] === 'Alice');
     // The laptop may have filled in the name itself before the list's content arrived: wait until the first device has everything it wrote.
     laptop.list(list).addTask('from the laptop');
     await until('the first device has the laptop’s edits', () => titles(alice, list).includes('from the laptop'));
+    server.settingsSignal = false;
     await alice.setName('  ');
     expect(value(alice.name)).toBe('');
     await until('the name is gone for Bob', () => names(bob)[alice.me] === undefined);
@@ -239,13 +240,14 @@ describe('sharing', () => {
     await away!.setName('Anna B');
     expect(value(away!.name)).toBe('Anna B');
     await away!.stop();
+    // The phone is off by then, so it can't hear of it live.
+    await phone.stop();
     server.offline = false;
     const [sent] = await ClientCore.resume(other, OPTS);
     running.push(sent!);
     await until('Bob sees the rename', () => names(bob)[phone.me] === 'Anna B');
 
     // The phone, restarted offline, still has the old name; with the server it hears of the new one.
-    await phone.stop();
     server.offline = true;
     const [offline] = await ClientCore.resume(platform, OPTS);
     expect(value(offline!.name)).toBe('Anna');
@@ -256,7 +258,7 @@ describe('sharing', () => {
     await until('the phone hears of the rename', () => value(back!.name) === 'Anna B');
   });
 
-  test('the clock follows the account: set offline, sent at the next start and there on the other device at its next; the reminder setting stays on its device', async () => {
+  test('the clock and the reminder setting follow the account: set offline, sent at the next start and there on the other device at its next', async () => {
     server = new MemoryServer();
     const platform = createMemoryPlatform({ transport: server.transport() });
     const { core: phone, accountKeyWords } = await ClientCore.signUp(platform, SERVER, 'Anna', OPTS);
@@ -276,6 +278,9 @@ describe('sharing', () => {
     const [back] = await ClientCore.resume(platform, OPTS);
     running.push(back!);
     expect(value(back!.settings)).toEqual({ reminderTitles: false, widgetTitles: true, clock: '24h' });
+    // The laptop was running and heard of it live; stopped, it starts with them too.
+    await until('the laptop hears of them live', () => value(laptop.settings).clock === '24h');
+    expect(value(laptop.settings)).toEqual({ reminderTitles: false, widgetTitles: true, clock: '24h' });
     await laptop.stop();
     let again: ClientCore | undefined;
     await until('the laptop has the clock after a start', async () => {
@@ -285,7 +290,7 @@ describe('sharing', () => {
       return value(again!.settings).clock === '24h';
     });
     running.push(again!);
-    expect(value(again!.settings)).toEqual({ reminderTitles: true, widgetTitles: true, clock: '24h' });
+    expect(value(again!.settings)).toEqual({ reminderTitles: false, widgetTitles: true, clock: '24h' });
   });
 
   test('a known contact is added directly, and removed with a new epoch', async () => {

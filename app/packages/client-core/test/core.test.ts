@@ -46,9 +46,9 @@ function value<T>(r: Readable<T>): T {
   return v;
 }
 
-async function until(what: string, ok: () => boolean, ms = 5000): Promise<void> {
+async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
   const end = Date.now() + ms;
-  while (!ok()) {
+  while (!(await ok())) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -435,6 +435,69 @@ describe('ClientCore', () => {
       running.push(back!);
       expect(value(back!.settings)).toEqual({ reminderTitles: false, widgetTitles: true });
       await until('scheduled again', () => (again.notifications as RecordingNotifier).scheduled[0]?.title === 'Påmindelse');
+    });
+
+    test('the privacy settings and the theme follow the account: a connected device applies a change at once, reminders and widget included', async () => {
+      server = new MemoryServer();
+      const { core: phone, words } = await signedUp();
+      const saved: (WidgetSnapshot | null)[] = [];
+      const lp = createMemoryPlatform({ transport: server.transport(), widget: { save: async (s) => void saved.push(s) } });
+      const laptop = (await ClientCore.signIn(lp, SERVER, words, OPTS))!;
+      running.push(laptop);
+      await until('the laptop is connected', () => value(laptop.connection) === 'online');
+      laptop.list(laptop.inbox).addTask('see the doctor', { due: TODAY, remindAt: at });
+      const notifier = lp.notifications as RecordingNotifier;
+      await until('scheduled with its title', () => notifier.scheduled[0]?.title === 'see the doctor');
+
+      await phone.setReminderTitles(false);
+      await phone.setWidgetTitles(false);
+      await phone.setTheme('harbor');
+      await until('the laptop has them', () => value(laptop.settings).theme === 'harbor' && !value(laptop.settings).widgetTitles);
+      expect(value(laptop.settings)).toEqual({ reminderTitles: false, widgetTitles: false, theme: 'harbor' });
+      await until('rescheduled with the generic text', () => notifier.scheduled[0]?.title === 'Påmindelse');
+      expect(notifier.scheduled[0]).not.toHaveProperty('body');
+      await until('the widget has dates only', () => saved.at(-1)?.tasks[0]?.title === undefined);
+
+      // A theme only a newer app knows still arrives; the UI treats it as unset.
+      await laptop.setTheme('aurora');
+      await until('the phone has it', () => value(phone.settings).theme === 'aurora');
+    });
+
+    test("this device's old privacy settings go to an account that has none, and leave the device once the account has them", async () => {
+      server = new MemoryServer();
+      const p = device();
+      const { core, words } = await signedUp(p);
+      await core.stop();
+      running.splice(running.indexOf(core), 1);
+      // As an app from before kept them: on this device only.
+      const handle = (await p.vault.storedAccounts())[0]!.account;
+      const row = (v: object) => p.storage.put('settings', handle, new TextEncoder().encode(JSON.stringify(v)));
+      await row({ reminderTitles: false, widgetTitles: true });
+
+      const again = restart(p);
+      const [back] = await ClientCore.resume(again, OPTS);
+      running.push(back!);
+      expect(value(back!.settings)).toEqual({ reminderTitles: false, widgetTitles: true });
+      const other = (await ClientCore.signIn(device(), SERVER, words, OPTS))!;
+      running.push(other);
+      await until('the account has them', () => value(other.settings).reminderTitles === false);
+      expect(value(other.settings)).toEqual({ reminderTitles: false, widgetTitles: true });
+      await until('the device row no longer has them', async () => {
+        const kept = await p.storage.get('settings', handle);
+        return kept !== null && new TextDecoder().decode(kept) === '{}';
+      });
+
+      // An account that has a value keeps it: a device still holding an old one doesn't overwrite it.
+      await other.setReminderTitles(true);
+      await back!.stop();
+      running.splice(running.indexOf(back!), 1);
+      await row({ reminderTitles: false });
+      const [third] = await ClientCore.resume(restart(p), OPTS);
+      running.push(third!);
+      await until('it has the account’s value', () => value(third!.settings).reminderTitles === true);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(value(other.settings).reminderTitles).toBe(true);
+      expect(value(third!.settings).reminderTitles).toBe(true);
     });
 
     test('sign-out unschedules them; permission is asked through the core', async () => {

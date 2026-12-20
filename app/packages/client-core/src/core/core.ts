@@ -37,26 +37,28 @@ export interface ClientCoreOptions {
   clearLog?: () => Promise<void>;
 }
 
-/** The account's preferences as the UI sees them, wherever each is kept. */
+/** The account's preferences as the UI sees them, the same on every device (`AccountSettings`). */
 export interface Settings {
-  /** Notifications show the task title and list name (default), or only a generic text. This device only. */
+  /** Notifications show the task title and list name (default), or only a generic text. */
   reminderTitles: boolean;
-  /** The home screen widget shows task titles (default), or only how many tasks are due. This device only. */
+  /** The home screen widget shows task titles (default), or only how many tasks are due. */
   widgetTitles: boolean;
-  /** Times shown on a 12- or 24-hour clock; unset follows the device's language. The same on every device (`AccountSettings`). */
+  /** Times shown on a 12- or 24-hour clock; unset follows the device's language. */
   clock?: '12h' | '24h';
+  /** The color theme, by name, as the account has it; unset until one is chosen. The UI ignores one it doesn't know (a newer app's). */
+  theme?: string;
 }
 
-/** The part of `Settings` kept on this device only. */
-type DeviceSettings = Omit<Settings, 'clock'>;
-/** What `SETTINGS_TABLE` holds: `DeviceSettings` and the permission state the reminder hint was dismissed at. */
+/** The privacy settings as this device kept them before they followed the account, until the account has them. */
+type DeviceSettings = Partial<Pick<Settings, 'reminderTitles' | 'widgetTitles'>>;
+/** What `SETTINGS_TABLE` holds: the permission state the reminder hint was dismissed at, and `DeviceSettings` until handed over. */
 type StoredDevice = DeviceSettings & { reminderHintDismissed?: Permission };
 
 export type Permission = 'granted' | 'denied' | 'prompt';
 /** Why reminders can't show on this device: the OS hasn't asked yet (`prompt`), or notifications are off in its settings (`denied`). */
 export type ReminderHint = 'prompt' | 'denied';
 
-const DEFAULT_SETTINGS: DeviceSettings = { reminderTitles: true, widgetTitles: true };
+const DEFAULT_SETTINGS: Settings = { reminderTitles: true, widgetTitles: true };
 /** `LocalStore` table, keyed by the account's vault handle; JSON `StoredDevice`. Not secret: display preferences. */
 const SETTINGS_TABLE = 'settings';
 /** The Inbox document's view order for Today and My tasks (`ListDoc.viewOrder`). */
@@ -158,11 +160,13 @@ export class ClientCore {
   private readonly now: () => Date;
   private readonly unhook: (() => void)[] = [];
   private readonly prefs = new Writable<Settings>(DEFAULT_SETTINGS);
-  private device = DEFAULT_SETTINGS;
+  private device: DeviceSettings = {};
   private midnight: ReturnType<typeof setTimeout> | undefined;
   private statesQueued = false;
   private remindersQueued = false;
   private closed = false;
+  /** `begin` has loaded the lists: a settings change may reschedule reminders from here on. */
+  private started = false;
   /** What the OS was last given, so an edit that changes no reminder doesn't reach it. */
   private scheduled = '';
   /** The notification permission last read from the OS. */
@@ -229,14 +233,19 @@ export class ClientCore {
   private async begin(): Promise<void> {
     const stored = await this.account.platform.storage.get(SETTINGS_TABLE, this.account.handle);
     if (stored !== null) {
-      const { clock, reminderHintDismissed, ...device } = JSON.parse(new TextDecoder().decode(stored)) as Partial<Settings & StoredDevice>;
-      this.device = { ...DEFAULT_SETTINGS, ...device };
+      const { clock, reminderHintDismissed, reminderTitles, widgetTitles } = JSON.parse(new TextDecoder().decode(stored)) as Partial<Settings & StoredDevice>;
+      this.device = {
+        ...(typeof reminderTitles === 'boolean' ? { reminderTitles } : {}),
+        ...(typeof widgetTitles === 'boolean' ? { widgetTitles } : {}),
+      };
       this.hintDismissed = reminderHintDismissed;
       // The clock was kept here before it followed the account: hand it over once.
       if (clock !== undefined) {
-        await this.saveDevice({});
+        await this.storeDevice();
         if (this.account.settings.value.clock === undefined) await this.account.changeSettings({ clock });
       }
+      // So were the privacy settings: offered to an account that has none, and kept here until the account has them.
+      if (Object.keys(this.device).length > 0) this.account.handOver(this.device).catch(() => undefined);
     }
     this.unhook.push(this.account.settings.subscribe(() => this.showSettings()));
     // A name that changes while the app runs came from the user or, through the settings, from another device: either way it is the newest.
@@ -256,6 +265,7 @@ export class ClientCore {
     await this.sync.start();
     await this.sync.track(this.account.inbox);
     await this.loadStates();
+    this.started = true;
     this.scheduleMidnight();
     this.unhook.push(this.account.platform.lifecycle.onWake(() => this.wake()));
     // The OS's settings can change while the app is away, and so can the date.
@@ -287,7 +297,7 @@ export class ClientCore {
   /**
    * Changes the name, here and in every list we share; an empty one clears
    * it. Works offline, like the other account settings: the other devices
-   * have it at their next start.
+   * have it as soon as they hear of it.
    */
   setName(name: string): Promise<void> {
     return this.account.setName(name);
@@ -346,10 +356,9 @@ export class ClientCore {
     return this.prefs;
   }
 
-  /** The privacy setting for notifications; reschedules at once. */
+  /** The privacy setting for notifications, for every device of the account; reschedules here at once. Works offline. */
   async setReminderTitles(show: boolean): Promise<void> {
-    await this.saveDevice({ reminderTitles: show });
-    this.queueReminders();
+    await this.account.changeSettings({ reminderTitles: show });
   }
 
   /** Whether this device has a home screen widget, which `setWidgetTitles` is for. */
@@ -357,39 +366,66 @@ export class ClientCore {
     return this.account.platform.widget !== undefined;
   }
 
-  /** The privacy setting for the home screen widget; applies at once. */
+  /** The privacy setting for the home screen widget, for every device of the account; applies here at once. Works offline. */
   async setWidgetTitles(show: boolean): Promise<void> {
-    await this.saveDevice({ widgetTitles: show });
+    await this.account.changeSettings({ widgetTitles: show });
   }
 
-  /** The device's theme, which the UI keeps: the widget takes its accent color. */
+  /** The color theme, for every device of the account. The UI applies it and keeps its own copy for the first paint. Works offline. */
+  async setTheme(theme: string): Promise<void> {
+    await this.account.changeSettings({ theme });
+  }
+
+  /** The theme this device used before it followed the account: given to an account that has none, once the server is reached. */
+  handOverTheme(theme: string): void {
+    this.account.handOver({ theme }).catch(() => undefined);
+  }
+
+  /** The theme the UI shows: the widget takes its accent color. */
   setWidgetTheme(theme: string): void {
     this.widgetTheme = theme;
     this.saveWidget();
   }
 
-  /** For every device of the account: here at once, on the others at their next start. Works offline; sent when the server is reached. */
+  /** For every device of the account: here at once, on the others as soon as they hear of it. Works offline; sent when the server is reached. */
   async setClock(clock: '12h' | '24h'): Promise<void> {
     await this.account.changeSettings({ clock });
   }
 
-  private async saveDevice(change: Partial<DeviceSettings>): Promise<void> {
-    const next = { ...this.device, ...change };
-    await this.storeDevice(next, this.hintDismissed);
-    this.device = next;
-    this.showSettings();
-  }
-
-  private storeDevice(device: DeviceSettings, hintDismissed: Permission | undefined): Promise<void> {
-    const stored: StoredDevice = hintDismissed === undefined ? device : { ...device, reminderHintDismissed: hintDismissed };
+  private storeDevice(): Promise<void> {
+    const stored: StoredDevice = this.hintDismissed === undefined ? this.device : { ...this.device, reminderHintDismissed: this.hintDismissed };
     return this.account.platform.storage.put(SETTINGS_TABLE, this.account.handle, new TextEncoder().encode(JSON.stringify(stored)));
   }
 
-  /** `settings` from its two halves. A clock this app doesn't know (a newer app's) counts as unset. */
+  /**
+   * `settings` from the account's, falling back on what this device kept
+   * before they followed the account, then on the defaults. A value this app
+   * can't read (a newer app's clock, a theme that isn't a name) counts as
+   * unset. A change, here or from another device, takes effect at once.
+   */
   private showSettings(): void {
-    const { clock } = this.account.settings.value;
-    this.prefs.set(clock === '12h' || clock === '24h' ? { ...this.device, clock } : this.device);
+    const { clock, theme, reminderTitles, widgetTitles } = this.account.settings.value;
+    const before = this.prefs.value;
+    const next: Settings = {
+      reminderTitles: typeof reminderTitles === 'boolean' ? reminderTitles : (this.device.reminderTitles ?? DEFAULT_SETTINGS.reminderTitles),
+      widgetTitles: typeof widgetTitles === 'boolean' ? widgetTitles : (this.device.widgetTitles ?? DEFAULT_SETTINGS.widgetTitles),
+      ...(clock === '12h' || clock === '24h' ? { clock } : {}),
+      ...(typeof theme === 'string' && theme !== '' ? { theme } : {}),
+    };
+    this.prefs.set(next);
+    this.forgetHandedOver(typeof reminderTitles === 'boolean', typeof widgetTitles === 'boolean');
+    if (next.reminderTitles !== before.reminderTitles && this.started) this.queueReminders();
     this.saveWidget();
+  }
+
+  /** The account has a value now: this device's old copy goes. */
+  private forgetHandedOver(reminderTitles: boolean, widgetTitles: boolean): void {
+    const next: DeviceSettings = { ...this.device };
+    if (reminderTitles) delete next.reminderTitles;
+    if (widgetTitles) delete next.widgetTitles;
+    if (Object.keys(next).length === Object.keys(this.device).length) return;
+    this.device = next;
+    if (!this.closed) this.storeDevice().catch(() => undefined);
   }
 
   notificationPermission(): Promise<Permission> {
@@ -423,7 +459,7 @@ export class ClientCore {
     if (this.permission.value !== 'denied') return;
     this.hintDismissed = 'denied';
     this.showHint();
-    await this.storeDevice(this.device, this.hintDismissed);
+    await this.storeDevice();
   }
 
   /** Reminders are the OS's to show on a phone; on desktop the app shows them itself. */
@@ -445,7 +481,7 @@ export class ClientCore {
     }
     if (this.hintDismissed !== undefined && this.hintDismissed !== state) {
       this.hintDismissed = undefined;
-      this.storeDevice(this.device, undefined).catch(() => undefined);
+      this.storeDevice().catch(() => undefined);
     }
     this.showHint();
     return state;
@@ -725,7 +761,7 @@ export class ClientCore {
     const { widget } = this.account.platform;
     if (widget === undefined || this.closed) return;
     const tomorrow = addDays(this.day.value, 1);
-    const titles = this.device.widgetTitles;
+    const titles = this.prefs.value.widgetTitles;
     const inbox = this.opts.reminderText?.inbox ?? '';
     const tasks = [...this.todayRefs.value, ...this.mine.value.upcoming.filter((t) => t.item.due === tomorrow)].map((t) =>
       titles

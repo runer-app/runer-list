@@ -143,6 +143,8 @@ export class MemoryServer {
   readonly received: Frame[] = [];
   /** Set to make every request and socket fail, as if offline. */
   offline = false;
+  /** Off: a server from before the `settings` frame. */
+  settingsSignal = true;
   /**
    * The plan limits, as the real server counts them: owned lists besides the Inbox (`list_limit`), and the members
    * besides the owner plus the open invites (`member_limit`). Unlimited unless a test sets them.
@@ -240,7 +242,10 @@ export class MemoryServer {
       if (!body.settings_sealed || body.settings_gen === undefined) return fail(400, 'bad_request');
       if (Number(body.settings_gen) !== me.settingsGen) return fail(409, 'conflict');
       me.settingsSealed = body.settings_sealed;
-      return ok({ settings_gen: ++me.settingsGen });
+      const gen = ++me.settingsGen;
+      // Sync §3: every connection of the account hears of it, the writer's too.
+      if (this.settingsSignal) for (const s of this.sockets) if (s.member === me.signPub) s.push({ t: 'settings', gen });
+      return ok({ settings_gen: gen });
     }
     if (route === 'GET /v1/account/bundle') return ok(me.bundle);
     if (route === 'POST /v1/account/rekey/challenge') return ok({ nonce: b64(randomBytes(32)) });

@@ -128,6 +128,16 @@ func (h *Handler) NotifyGroup(ctx context.Context, groupID string, headSeq int64
 	}
 }
 
+// NotifySettings tells every live connection of accountID, on every
+// instance, that its sealed settings are now at gen (Sync §3, `settings`):
+// the frame carries no settings, only the bell to fetch them.
+func (h *Handler) NotifySettings(ctx context.Context, accountID string, gen int) {
+	if err := h.relay.publish(context.WithoutCancel(ctx), event{Kind: "s", Account: accountID, Gen: gen}); err != nil {
+		// Only a hint to refetch; clients also fetch at every connection.
+		slog.Warn("notify settings change failed", "error", err)
+	}
+}
+
 // serveWS upgrades the connection. Origin is checked here explicitly
 // (E2EE §3.4: "on... the WebSocket upgrade") rather than via
 // coder/websocket's own origin verification, which assumes web-standard

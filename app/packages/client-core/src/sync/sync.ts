@@ -51,6 +51,7 @@ type Frame =
   | { t: 'ack'; cid: string; seq: number }
   | { t: 'error'; cid?: string; code: string; detail?: string }
   | { t: 'group'; group: ListId; head_seq: number }
+  | { t: 'settings'; gen: number }
   | { t: 'bye'; reason: string };
 
 class Replica {
@@ -558,7 +559,7 @@ export class Sync {
       this.socketGone();
     });
     this.state.set('online');
-    // Settings have no push and no outbox: a connection is when they catch up, both ways.
+    // A connection is when settings catch up, both ways: a `settings` frame only says so while connected, and an older server sends none.
     void this.account.syncSettings().catch(() => undefined);
     void this.run(async () => {
       this.subscribe([...this.replicas.values()].filter((r) => r.loaded));
@@ -739,6 +740,9 @@ export class Sync {
       case 'group':
         this.opts.log(`sync: group ${f.group} changed`);
         return this.reconcileSoon();
+      case 'settings':
+        // Only the bell: the settings themselves come over HTTP, sealed.
+        return this.account.settingsChanged(f.gen);
       case 'bye':
         this.opts.log(`sync: bye ${f.reason}`);
         // session-revoked: the reconnect logs in again, which a key change refuses. remove / leave: it refetches the lists.

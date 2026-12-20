@@ -343,7 +343,7 @@ const en = {
   'settings.widgetTitles': 'Show task titles',
   'settings.widgetTitlesHint': 'The widget is shown by your system, outside {product}’s encryption. Turn off to only show how many tasks are due.',
   'settings.appearance': 'Appearance',
-  'settings.appearanceLead': 'How {product} looks on this device.',
+  'settings.appearanceLead': 'How {product} looks. The theme is the same on all your devices; the mode is set on each one.',
   'settings.mode': 'Mode',
   'settings.modeSystem': 'System',
   'settings.modeLight': 'Light',

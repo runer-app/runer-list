@@ -1299,6 +1299,32 @@ describe('settings', () => {
     localStorage.clear();
   });
 
+  test('the theme follows the account: chosen here it goes to the account, from the account it is drawn and kept; one this app does not know is left alone', async () => {
+    server = new MemoryServer();
+    localStorage.clear();
+    localStorage.setItem('runer.appearance', JSON.stringify({ theme: 'ember', mode: 'light' }));
+    startAppearance();
+    const root = document.documentElement;
+    const core = await person();
+    await signedIn(core);
+    // The theme this device had goes to an account that has none.
+    await waitFor(() => expect(value(core.settings).theme).toBe('ember'));
+
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Harbor' }));
+    await waitFor(() => expect(value(core.settings).theme).toBe('harbor'));
+
+    await core.setTheme('default'); // as from another device
+    await waitFor(() => expect(root.dataset['theme']).toBe('default'));
+    expect(JSON.parse(localStorage.getItem('runer.appearance')!)).toEqual({ theme: 'default', mode: 'light' });
+    expect((screen.getByRole('radio', { name: 'Default' }) as HTMLInputElement).checked).toBe(true);
+
+    await core.setTheme('aurora');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(root.dataset['theme']).toBe('default');
+    localStorage.clear();
+  });
+
   test('a setting the device could not keep says so, and the choice goes back', async () => {
     server = new MemoryServer();
     const core = await person();

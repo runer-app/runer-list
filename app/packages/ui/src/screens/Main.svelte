@@ -1,11 +1,11 @@
 <script lang="ts">
   import { parseInviteLink, type ClientCore, type ListId } from '@runer/client-core';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { AppUpdate, DebugLog, Shell } from '../shell.js';
   import { fromStore } from 'svelte/store';
   import { clock, deviceHour12 } from '../clock.svelte.js';
   import { day } from '../day.svelte.js';
-  import { appearance } from '../appearance.svelte.js';
+  import { appearance, followTheme, storedTheme } from '../appearance.svelte.js';
   import { limitMessage, t } from '../messages.js';
   import type { View } from '../view.js';
   import Icon from '../components/Icon.svelte';
@@ -72,6 +72,15 @@
 
   const stores = $derived({ lists: fromStore(core.lists), today: fromStore(core.today), connection: fromStore(core.connection), warnings: fromStore(core.warnings) });
   const settings = $derived(fromStore(core.settings));
+  // The theme follows the account; the one this device had before goes to an account that has none.
+  $effect(() => {
+    const theme = storedTheme();
+    if (theme !== undefined) core.handOverTheme(theme);
+  });
+  $effect(() => {
+    const theme = settings.current.theme;
+    untrack(() => followTheme(theme));
+  });
   $effect(() => core.date.subscribe((d) => (day.today = d)));
   $effect(() => {
     const c = settings.current.clock;

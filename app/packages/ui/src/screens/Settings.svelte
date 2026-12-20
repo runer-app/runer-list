@@ -226,7 +226,10 @@
       <div class="themes" role="radiogroup" aria-labelledby="theme-label">
         {#each THEMES as theme (theme)}
           <label class="theme">
-            <input type="radio" name="theme" value={theme} checked={appearance.theme === theme} onchange={() => setTheme(theme)} />
+            <input type="radio" name="theme" value={theme} checked={appearance.theme === theme} onchange={() => {
+                setTheme(theme);
+                save(() => core.setTheme(theme));
+              }} />
             <!-- Drawn in that theme's own tokens, in the mode the app is in now. -->
             <span class="preview" data-theme={theme} data-mode={appearance.resolved} aria-hidden="true">
               <span class="side"><i></i><i class="short"></i></span>

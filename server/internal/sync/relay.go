@@ -48,7 +48,7 @@ const ackTimeout = 10 * time.Second
 
 // event is one notification. Short keys keep payloads small.
 type event struct {
-	Kind string `json:"k"` // "u" update, "g" group, "c" close
+	Kind string `json:"k"` // "u" update, "g" group, "s" settings, "c" close
 
 	// "u"
 	List string          `json:"l,omitempty"`
@@ -60,6 +60,9 @@ type event struct {
 	Group    string   `json:"g,omitempty"`
 	Head     int64    `json:"h,omitempty"`
 	Accounts []string `json:"a,omitempty"`
+
+	// "s": Account's settings are at Gen (Account too).
+	Gen int `json:"gen,omitempty"`
 
 	// "c": close Account's connections; Session limits it to one session,
 	// or with Keep to every other session.
@@ -230,6 +233,8 @@ func (r *relay) handle(ctx context.Context, e event) {
 		r.deliverUpdate(ctx, e)
 	case "g":
 		r.hub.sendToAccounts(e.Accounts, map[string]any{"t": "group", "group": e.Group, "head_seq": e.Head})
+	case "s":
+		r.hub.sendToAccounts([]string{e.Account}, map[string]any{"t": "settings", "gen": e.Gen})
 	case "c":
 		r.hub.closeConnections(e.Account, e.Reason, closeMatch(e))
 	}

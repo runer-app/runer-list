@@ -189,9 +189,10 @@ const core = {
   dismissNewDevices: async () => core.newDevices.set([]),
   name: new Writable('You'),
   setName: async (n: string) => core.name.set(n.trim()),
-  settings: new Writable<{ reminderTitles: boolean; widgetTitles: boolean; clock?: '12h' | '24h' }>({ reminderTitles: true, widgetTitles: true }),
+  settings: new Writable<{ reminderTitles: boolean; widgetTitles: boolean; clock?: '12h' | '24h'; theme?: string }>({ reminderTitles: true, widgetTitles: true }),
   hasWidget: false,
   setWidgetTheme: () => undefined,
+  handOverTheme: () => undefined,
   list: handle,
   async createList(name: string) {
     const id = `list-${++next}`;
@@ -219,6 +220,7 @@ const core = {
   setReminderTitles: async (v: boolean) => core.settings.set({ ...core.settings.value, reminderTitles: v }),
   setWidgetTitles: async (v: boolean) => core.settings.set({ ...core.settings.value, widgetTitles: v }),
   setClock: async (v: '12h' | '24h') => core.settings.set({ ...core.settings.value, clock: v }),
+  setTheme: async (v: string) => core.settings.set({ ...core.settings.value, theme: v }),
   search: async () => [],
   setTaskOrder: (ids: string[]) => docs.get('inbox')!.setViewOrder('tasks', ids),
 };

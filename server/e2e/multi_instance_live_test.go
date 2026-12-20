@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	gosync "sync"
@@ -279,4 +280,39 @@ func TestBehindLoadBalancerLargeUpdateAcrossInstances(t *testing.T) {
 	f, err = bobConn.RecvUntil(ctx, isType("update"))
 	require.NoError(t, err)
 	require.Equal(t, "small", f["msg"].(map[string]any)["ct"], "and still in order")
+}
+
+// A settings write tells every live connection of the account, on either
+// instance, the new settings_gen, and carries nothing else. Another
+// account's connections hear nothing.
+func TestBehindLoadBalancerSettingsFrameAcrossInstances(t *testing.T) {
+	c := newCluster(t, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	alice, bob, l := aliceAndBob(t, ctx, c)
+
+	alice2 := sameIdentityNewInstance(t, c.URL, alice.Identity)
+	pin(alice2, 1)
+	require.NoError(t, alice2.Login(ctx))
+	pin(alice2, -1)
+	otherDevice := subscribed(t, ctx, alice2, 1, l.ID)
+	sameInstance := subscribed(t, ctx, alice2, 0, l.ID)
+	bobConn := subscribed(t, ctx, bob, 1, l.ID)
+
+	pin(alice, 0)
+	gen, err := alice.SetSettings(ctx, base64.RawURLEncoding.EncodeToString(make([]byte, 29)), 0)
+	pin(alice, -1)
+	require.NoError(t, err)
+	for _, conn := range []*testclient.SyncConn{otherDevice, sameInstance} {
+		f, err := conn.RecvUntil(ctx, isType("settings"))
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"t": "settings", "gen": float64(gen)}, f)
+	}
+
+	// Bob's next frame is his own list's update, not alice's settings.
+	aliceConn := subscribed(t, ctx, alice, 0, l.ID)
+	require.NoError(t, aliceConn.SendUpdate(ctx, "a1", alice.UpdateHeader(l.ID, l.Epoch, ""), "edit"))
+	f, err := bobConn.Recv(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "update", f["t"])
 }

@@ -26,11 +26,13 @@ type Handler struct {
 }
 
 // Conns is what the handler needs of live sync connections: close them
-// when sessions end, and tell the members of a list that it changed.
-// Implemented by the sync handler.
+// when sessions end, tell the members of a list that it changed, and tell
+// an account's devices that its settings did. Implemented by the sync
+// handler.
 type Conns interface {
 	auth.ConnCloser
 	NotifyGroup(ctx context.Context, groupID string, headSeq int64, accountIDs []string)
+	NotifySettings(ctx context.Context, accountID string, gen int)
 }
 
 func NewHandler(accounts *store.Accounts, sessions *store.Sessions, challenges *store.Challenges, serverURL string, conns Conns) *Handler {
@@ -154,6 +156,7 @@ func (h *Handler) setSettings(c *echo.Context) error {
 		}
 		return err
 	}
+	h.conns.NotifySettings(c.Request().Context(), acc.ID, gen)
 	return httpx.JSONData(c, http.StatusOK, map[string]any{"settings_gen": gen})
 }
 
