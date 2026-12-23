@@ -87,7 +87,7 @@
       <button type="button" class="when" title={t('typed.hint')} aria-label={t('typed.chip', { when: typed.label })} onclick={keepText}><Icon name="calendar" />{typed.label}</button>
     {/if}
   </span>
-  {#if shortcut !== undefined && value === ''}<kbd aria-hidden="true">{shortcut.toUpperCase()}</kbd>{/if}
+  {#if shortcut !== undefined && value === ''}<kbd class="keys-only" aria-hidden="true">{shortcut.toUpperCase()}</kbd>{/if}
 </form>
 
 <style>

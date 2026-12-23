@@ -1184,6 +1184,12 @@
   .is-dragging .row:hover .badge {
     opacity: 0;
   }
+  /* Touch: nothing hovers, so the drag handle is always there, as in Today. */
+  @media (hover: none) {
+    .gutter {
+      opacity: 1;
+    }
+  }
   .row.dragged {
     opacity: 0.35;
   }

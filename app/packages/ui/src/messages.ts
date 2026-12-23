@@ -125,7 +125,8 @@ const en = {
   'today.lead': 'Tasks dated today, from every list, show up here.',
   'today.clear': 'A clear day',
   'today.capture': 'Add a task for today',
-  'today.empty': 'Nothing is due today. Add a task below, or press N.',
+  'today.empty': 'Nothing is due today. Add a task below',
+  'today.emptyKey': ', or press N',
   'today.upcoming': 'Next 7 days',
   'today.planned': 'Later',
   'today.remindersOff': 'Reminders can’t show on this device.',
@@ -225,6 +226,8 @@ const en = {
   'repeat.year': 'Every year',
   'repeat.years': 'Every {n} years',
   'item.delete': 'Delete task',
+  'item.deleteQuestion': 'Delete this task?',
+  'item.deleteWarning': 'This can’t be undone.',
   'item.gone': 'This item isn’t here any more. It may have been moved or deleted on another device.',
 
   'share.open': 'Share',

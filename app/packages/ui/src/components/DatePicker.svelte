@@ -149,7 +149,7 @@
               class:on={d === due}
               aria-pressed={d === due}
               aria-label={longDate.format(asDate(d))}
-              onclick={() => pick(d)}>{asDate(d).getDate()}</button
+              onclick={() => pick(d)}><span>{asDate(d).getDate()}</span></button
             >
           {/each}
         </div>
@@ -374,11 +374,15 @@
     color: var(--text-muted);
     font-size: 11px;
   }
+  /* The button takes the press; the circle inside it is what shows. */
   .day {
+    display: grid;
+    place-items: center;
     justify-self: center;
     width: 30px;
     height: 30px;
     margin: 1px 0;
+    padding: 0;
     border: 0;
     border-radius: 50%;
     background: none;
@@ -386,7 +390,14 @@
     font-variant-numeric: tabular-nums;
     cursor: pointer;
   }
-  .day:hover {
+  .day span {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+  }
+  .day:hover span {
     background: var(--surface-hover);
   }
   .day.out,
@@ -397,16 +408,36 @@
     opacity: 0.7;
   }
   .day.today {
-    box-shadow: inset 0 0 0 1.5px var(--border-strong);
     color: var(--accent-soft-text);
     font-weight: 600;
   }
+  .day.today span {
+    box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  }
   .day.on {
-    background: var(--accent);
-    box-shadow: none;
     color: var(--accent-text);
     font-weight: 600;
     opacity: 1;
+  }
+  .day.on span {
+    background: var(--accent);
+    box-shadow: none;
+  }
+  /* Touch: each day takes its whole cell and no more, so no two days share an area. */
+  @media (pointer: coarse) {
+    .grid {
+      row-gap: 0;
+    }
+    .day {
+      width: 100%;
+      height: 44px;
+      margin: 0;
+      border-radius: 8px;
+    }
+    .day::before {
+      width: 100%;
+      height: 100%;
+    }
   }
 
   .time {

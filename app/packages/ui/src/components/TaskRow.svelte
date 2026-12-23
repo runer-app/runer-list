@@ -53,7 +53,7 @@
   {#if item.repeat !== undefined}<span class="repeat" title={t('task.repeats')} aria-label={t('task.repeats')} role="img"><Icon name="repeat" /></span>{/if}
   {#if overdue}<span class="when late">{t('task.overdue')}{when === undefined ? '' : ` · ${when}`}</span>
   {:else if when !== undefined}<span class="when" class:reminder>{#if reminder}<Icon name="bell" />{/if}{when}</span>{/if}
-  {#if where !== undefined}<span class="where"><span class="ring" aria-hidden="true"></span>{where}</span>{/if}
+  {#if where !== undefined}<span class="where"><span class="ring" aria-hidden="true"></span><span class="name">{where}</span></span>{/if}
 </li>
 
 <style>
@@ -132,6 +132,11 @@
     max-width: 140px;
     gap: 6px;
   }
+  .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .ring {
     flex: none;
     width: 10px;
@@ -163,6 +168,48 @@
     }
     button.title {
       align-self: stretch;
+    }
+  }
+  /* Phones: the title has the first line to itself; the date and list go on a second. */
+  @media (max-width: 700px) {
+    li {
+      flex-wrap: wrap;
+      align-content: center;
+      padding: 8px 0;
+      row-gap: 0;
+    }
+    li::after {
+      content: '';
+      order: 1;
+      flex-basis: 100%;
+    }
+    /* As high as its text, so the second line sits close under it. */
+    button.title {
+      align-self: center;
+      line-height: 22px;
+    }
+    .title {
+      line-height: 22px;
+    }
+    /* Beside the checkbox and title, not between the two lines. */
+    .gutter {
+      top: 19px;
+    }
+    .when,
+    .where {
+      order: 2;
+    }
+    /* Under the title; the list at the far right. */
+    .when {
+      margin-left: 30px;
+    }
+    .where {
+      margin-left: auto;
+    }
+    .where {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: calc(100% - 30px);
     }
   }
   li.dragged {

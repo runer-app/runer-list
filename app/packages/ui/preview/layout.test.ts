@@ -341,3 +341,84 @@ test('on an iPhone: the drag handles and the calendar stay on screen', async () 
   await assertNoSideways(page, 'the calendar');
   await context.close();
 });
+
+/** An iPhone page on the design preview, in WebKit. */
+async function phone(query = '') {
+  const context = await browsers[1]!.newContext(devices['iPhone 15']);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(url + query);
+  await page.locator('nav').first().waitFor();
+  return { context, page };
+}
+
+test('on an iPhone: a row in Today has its title above its date and list, and a long list name is clipped', async () => {
+  const { context, page } = await phone();
+  const row = page.locator('li:has(.where)').first();
+  const title = (await row.locator('.title').boundingBox())!;
+  const where = (await row.locator('.where').boundingBox())!;
+  assert.ok(where.y >= title.y + title.height - 1, `list at ${where.y}, title ends ${title.y + title.height}`);
+  assert.ok(where.y - (title.y + title.height) <= 2, `a gap of ${where.y - (title.y + title.height)}px under the title`);
+  const middle = async (selector: string) => {
+    const box = (await row.locator(selector).boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  for (const part of ['.grip', 'input[type=checkbox]']) {
+    const off = (await middle(part)) - (title.y + title.height / 2);
+    assert.ok(Math.abs(off) <= 2, `${part} is ${off}px off the title's middle`);
+  }
+  const whole = (await row.boundingBox())!;
+  const list = (await row.locator('.where').boundingBox())!;
+  assert.ok(Math.abs(list.x + list.width - (whole.x + whole.width)) <= 1, `list ends at ${list.x + list.width}, row at ${whole.x + whole.width}`);
+  await row.locator('.name').evaluate((el, name) => (el.textContent = name), LONG_NAME);
+  assert.ok(await row.locator('.name').evaluate((el) => el.scrollWidth > el.clientWidth), 'the name is clipped');
+  await assertNoSideways(page, 'Today');
+  assert.equal(await page.locator('kbd:visible').count(), 0);
+  await context.close();
+});
+
+test('on an iPhone: handles show without a touch, and opening a task leaves no field in focus behind it', async () => {
+  const { context, page } = await phone();
+  await page.locator('.lists-tab').click();
+  await openList(page, 'Weekend trip');
+  const opacity = await page.locator('.row .gutter').evaluateAll((els) => els.map((el) => getComputedStyle(el).opacity));
+  assert.deepEqual([...new Set(opacity)], ['1']);
+  await page.locator('.row.task textarea').first().tap();
+  await page.getByRole('button', { name: /^Date:/ }).first().waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BODY');
+  await context.close();
+});
+
+test('on an iPhone: no two calendar days share a touch area, and the calendar can be scrolled to its end', async () => {
+  const { context, page } = await phone();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('.lists-tab').click();
+  await openList(page, 'Weekend trip');
+  await page.locator('.row.task textarea').first().tap();
+  await page.getByRole('button', { name: /^Date:/ }).first().tap();
+  // Every day answers at its corners and middle: no neighbour's area lies over it.
+  const wrong = await page.locator('.day').evaluateAll((days) =>
+    days.flatMap((day) => {
+      day.scrollIntoView({ block: 'center' });
+      const r = day.getBoundingClientRect();
+      const points = [[r.width / 2, r.height / 2], [3, r.height / 2], [r.width - 3, r.height / 2], [r.width / 2, 3], [r.width / 2, r.height - 3]];
+      return points.filter(([x, y]) => document.elementFromPoint(r.x + x!, r.y + y!)?.closest('.day') !== day).map(() => day.getAttribute('aria-label'));
+    }),
+  );
+  assert.deepEqual(wrong, []);
+  assert.ok((await page.locator('.day').first().boundingBox())!.height >= 44);
+  const addTime = page.getByRole('button', { name: /time/i }).last();
+  await addTime.scrollIntoViewIfNeeded();
+  await addTime.tap({ trial: true });
+  await context.close();
+});
+
+test('on an iPhone: the offline bar leaves the way back free', async () => {
+  const { context, page } = await phone('?offline');
+  await page.locator('.lists-tab').tap();
+  await openList(page, 'Weekend trip');
+  const bar = (await page.locator('.sync.off').boundingBox())!;
+  const back = (await page.getByRole('main').getByRole('button', { name: 'Lists' }).first().boundingBox())!;
+  assert.ok(back.y >= bar.y + bar.height, `back at ${back.y}, bar ends ${bar.y + bar.height}`);
+  await context.close();
+});

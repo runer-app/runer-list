@@ -111,7 +111,11 @@
   const isList = (id: ListId) => view.name === 'list' && view.id === id;
   /** Phones: a list is a page under the Lists tab. */
   const inLists = $derived(view.name === 'lists' || (view.name === 'list' && view.id !== core.inbox));
-  const select = (list: ListId, id: string) => (selected = { list, id });
+  function select(list: ListId, id: string) {
+    // Phones: the panel covers the page, so a title left in focus behind it would keep the keyboard up.
+    if (window.matchMedia?.('(max-width: 700px)').matches) (document.activeElement as HTMLElement | null)?.blur();
+    selected = { list, id };
+  }
 
   /** An invite link pasted where a list is named opens Join. Any other link (half an invite, say) does nothing; anything else is a name. */
   function join(text: string): 'opened' | 'ignored' | 'name' {
@@ -606,6 +610,10 @@
     }
     .sync:not(.off) {
       display: none;
+    }
+    /* Room for the bar, so it doesn't cover the way back. */
+    .sync.off + main {
+      padding-top: calc(40px + var(--titlebar));
     }
   }
   /* A touch phone: a row's drag handle sits left of it and is shown without hover, so it needs the room. */

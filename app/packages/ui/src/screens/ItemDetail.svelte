@@ -7,6 +7,7 @@
   import { t, type MessageKey } from '../messages.js';
   import { idOf, personName } from '../people.js';
   import DatePicker from '../components/DatePicker.svelte';
+  import Confirm from '../components/Confirm.svelte';
   import Icon from '../components/Icon.svelte';
 
   /**
@@ -137,6 +138,8 @@
     list.moveToList(id, to);
     close();
   }
+
+  let deleting = $state(false);
 
   function remove() {
     list.remove(id);
@@ -280,7 +283,16 @@
     {/if}
 
     <footer>
-      <button class="delete" onclick={remove}><Icon name="trash" /> {t('item.delete')}</button>
+      <button class="delete" onclick={() => (deleting = true)}><Icon name="trash" /> {t('item.delete')}</button>
+      <Confirm
+        look="none"
+        bind:asking={deleting}
+        label={t('item.delete')}
+        question={t('item.deleteQuestion')}
+        warning={t('item.deleteWarning')}
+        confirmLabel={t('item.delete')}
+        run={remove}
+      />
     </footer>
   {/if}
 </div>
@@ -513,7 +525,7 @@
 
   footer {
     margin-top: auto;
-    padding: 6px 16px;
+    padding: 6px 16px calc(6px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--divider);
   }
   .delete {

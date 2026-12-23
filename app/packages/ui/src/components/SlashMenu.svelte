@@ -90,7 +90,7 @@
   {:else}
     <div class="none">{t('slash.none')}</div>
   {/each}
-  <div class="keys" aria-hidden="true">
+  <div class="keys keys-only" aria-hidden="true">
     <span><kbd>↑↓</kbd> {t('slash.move')}</span>
     <span><kbd>↵</kbd> {t('slash.insert')}</span>
     <span><kbd>esc</kbd> {t('slash.close')}</span>
@@ -142,6 +142,12 @@
     padding: 0 10px;
     border-radius: 8px;
     cursor: pointer;
+  }
+  /* No key row on touch, so the menu closes its own bottom. */
+  @media (hover: none) {
+    .menu {
+      padding-bottom: 6px;
+    }
   }
   @media (pointer: coarse) {
     .choice {

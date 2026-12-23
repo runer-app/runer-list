@@ -901,6 +901,8 @@ describe('item detail', () => {
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Done' }));
     expect(item().done).toBe(true);
     await fireEvent.click(screen.getByRole('button', { name: 'Delete task' }));
+    const ask = await screen.findByRole('alertdialog', { name: 'Delete this task?' });
+    await fireEvent.click(within(ask).getByRole('button', { name: 'Delete task' }));
     expect(value(core.list(id).content).items.map((i) => i.id)).not.toContain(task);
     expect(await screen.findByRole('heading', { name: 'Today' })).toBeTruthy();
   });

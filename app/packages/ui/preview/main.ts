@@ -191,7 +191,7 @@ const core = {
   today: todayRefs,
   myTasks: mine,
   date: new Writable(localDateString(new Date())),
-  connection: new Writable('online'),
+  connection: new Writable(params.has('offline') ? 'offline' : 'online'),
   warnings: new Writable([]),
   // `?member=<name>` names Anna, for the layout test; she has just joined.
   notices: new Writable(params.has('member') ? [{ kind: 'joined', list: 'trip', member: anna.signPub }] : []),

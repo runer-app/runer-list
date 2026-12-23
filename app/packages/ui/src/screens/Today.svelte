@@ -127,7 +127,7 @@
 {#if tasks.length === 0}
   <div class="empty">
     <p class="clear">{t('today.clear')}</p>
-    <p>{t('today.empty')}</p>
+    <p>{t('today.empty')}<span class="keys-only">{t('today.emptyKey')}</span>.</p>
   </div>
 {:else if sections.today.length > 0}
   {@render rows('today', false)}

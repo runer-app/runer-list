@@ -278,3 +278,10 @@ input[type='checkbox']:checked {
 .field::placeholder {
   color: var(--text-faint);
 }
+
+/* Words about keys: a touch screen has none. */
+@media (hover: none) {
+  .keys-only {
+    display: none !important;
+  }
+}
