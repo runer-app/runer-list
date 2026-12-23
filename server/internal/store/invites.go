@@ -13,8 +13,10 @@ import (
 )
 
 type Invite struct {
-	ID         string
-	GroupID    string
+	ID      string
+	GroupID string
+	// Package is empty once the invite is consumed, revoked or purged after
+	// its expiry.
 	Package    []byte
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
@@ -145,8 +147,9 @@ func (iv *Invites) GetWithLog(ctx context.Context, id string, fromSeq int64, lim
 	return inv, entries, err
 }
 
+// Revoke closes the invite and empties its package.
 func (iv *Invites) Revoke(ctx context.Context, id, groupID string) error {
-	tag, err := iv.pool.Exec(ctx, `UPDATE invites SET revoked_at = now()
+	tag, err := iv.pool.Exec(ctx, `UPDATE invites SET revoked_at = now(), package = ''
 		WHERE id = $1 AND group_id = $2 AND revoked_at IS NULL AND consumed_at IS NULL`, id, groupID)
 	if err != nil {
 		return fmt.Errorf("revoke invite: %w", err)
@@ -157,12 +160,12 @@ func (iv *Invites) Revoke(ctx context.Context, id, groupID string) error {
 	return nil
 }
 
-// consumeInvite marks the invite consumed and the join request approved,
-// inside Groups.AppendEntry's transaction (E2EE §6: "An invite is consumed
-// when the add entry referencing it is appended" — the entry's
-// invite_proof IS the join request's MAC). The request must come from the
-// account being added, and the invite must still be usable; the row lock
-// serializes this against Revoke and against a second approval.
+// consumeInvite marks the invite consumed, empties its package and marks the
+// join request approved, inside Groups.AppendEntry's transaction (E2EE §6:
+// "An invite is consumed when the add entry referencing it is appended" —
+// the entry's invite_proof IS the join request's MAC). The request must come
+// from the account being added, and the invite must still be usable; the row
+// lock serializes this against Revoke and against a second approval.
 func consumeInvite(ctx context.Context, tx pgx.Tx, groupID string, mac []byte, subjectAccountID string) error {
 	var inviteID, requestID string
 	err := tx.QueryRow(ctx, `SELECT i.id, jr.id FROM join_requests jr
@@ -177,7 +180,7 @@ func consumeInvite(ctx context.Context, tx pgx.Tx, groupID string, mac []byte, s
 	if err != nil {
 		return fmt.Errorf("find invite by mac: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE invites SET consumed_at = now() WHERE id = $1`, inviteID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE invites SET consumed_at = now(), package = '' WHERE id = $1`, inviteID); err != nil {
 		return fmt.Errorf("consume invite: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE join_requests SET approved_at = now() WHERE id = $1`, requestID); err != nil {

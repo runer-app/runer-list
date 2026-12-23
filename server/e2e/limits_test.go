@@ -260,3 +260,44 @@ func TestRateLimitsSayWhenToRetry(t *testing.T) {
 	require.NoError(t, convErr)
 	require.Equal(t, 1, secs, "120 a minute refills one in half a second, rounded up")
 }
+
+// The log append budget is per account and covers its lists together: past
+// the burst an append is refused with when to retry, and appends nothing.
+// Another member's budget is their own, so a member who floods the log can
+// still be removed.
+func TestLogAppendRatePerAccount(t *testing.T) {
+	baseURL := limitedServer(t, server.Options{})
+	ctx := context.Background()
+	alice, bob := signedUp(t, ctx, baseURL), signedUp(t, ctx, baseURL)
+	l := createList(t, ctx, alice)
+	l = addMember(t, ctx, alice, l, bob)
+
+	// Bob rotates until he is refused. The budget refills while he does, so
+	// it takes a little more than the burst.
+	const burst = 300
+	appended := 0
+	var err error
+	for err == nil {
+		require.Less(t, appended, 3*burst, "never refused")
+		var next testclient.GroupView
+		next, err = bob.AppendLog(ctx, l.ID, testclient.GroupEntry{
+			V: 1, Group: l.ID, Seq: l.HeadSeq + 1, Prev: l.HeadHash, Type: "rotate",
+			Author: b64pub(bob), Epoch: l.Epoch + 1,
+			Envelopes: []testclient.GroupEnvelope{
+				{Recipient: b64pub(alice), HPKECiphertext: testclient.Ciphertext}, {Recipient: b64pub(bob), HPKECiphertext: testclient.Ciphertext},
+			},
+			KeyChain: "a2M", Ts: time.Now().UnixMilli(),
+		})
+		if err == nil {
+			l = next
+			appended++
+		}
+	}
+	requireAPIError(t, err, "rate_limited")
+	require.GreaterOrEqual(t, appended, burst)
+
+	lists := sharedLists(t, ctx, alice)
+	require.Len(t, lists, 1)
+	require.Equal(t, l.HeadSeq, lists[0].HeadSeq, "a refused append leaves the log alone")
+	removeFromGroup(t, ctx, alice, l, bob)
+}

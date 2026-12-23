@@ -181,4 +181,37 @@ describe('rate limits', () => {
     running.push(other!);
     expect(challenge.refused()).toBe(true);
   });
+
+  test('an account whose log appends are used up is still deleted: it leaves its lists at the server’s pace', async () => {
+    const { core: alice } = await person();
+    const proxy = new ProxyTransport(transport());
+    const { core: bob } = await person(createMemoryPlatform({ transport: proxy }));
+    const lists: ListId[] = [];
+    for (const name of ['One', 'Two', 'Three']) {
+      lists.push(await alice.createList(name));
+      await joinByLink(alice, bob, lists.at(-1)!);
+    }
+    await until('Bob in every list', () => lists.every((l) => members(alice, l) === 2));
+
+    // Appends the server refuses as malformed spend the budget too, and leave the log alone.
+    const spend = () => proxy.request('POST', `/v1/groups/${lists[0]!}/log`, {});
+    let statuses: number[] = [];
+    for (let i = 0; i < 50 && !statuses.includes(429); i++) statuses = await Promise.all(Array.from({ length: 20 }, async () => (await spend()).status));
+    expect(statuses).toContain(429);
+
+    let refused = 0;
+    let sent = 0;
+    proxy.tamper.response = (method, path, res) => {
+      if (method === 'POST' && path.endsWith('/log')) {
+        sent++;
+        if (res.status === 429) refused++;
+      }
+      return res;
+    };
+    await bob.deleteAccount();
+    running.splice(running.indexOf(bob), 1);
+    expect(refused).toBeGreaterThan(0);
+    expect(sent).toBeLessThanOrEqual(4 * lists.length);
+    await until('Bob out of every list', () => lists.every((l) => members(alice, l) === 1));
+  }, 30_000);
 });

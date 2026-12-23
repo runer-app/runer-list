@@ -7,6 +7,7 @@ import (
 
 	"runer-api/internal/auth"
 	"runer-api/internal/httpx"
+	"runer-api/internal/limits"
 	"runer-api/internal/store"
 
 	"github.com/labstack/echo/v5"
@@ -15,10 +16,21 @@ import (
 type Handler struct {
 	service *Service
 	groups  *store.Groups
+	appends *limits.Keyed // POST /groups/{id}/log, per account
 }
 
+// The log append limit per account (Self-hosting: Limits). The burst is
+// three times the largest one the app makes by itself: an owner of 50 lists
+// whose links all expired rotates each, from two devices at once. The rate
+// keeps Retry-After at a second, so an app with more to append (an account
+// leaving hundreds of lists) goes on at that pace.
+const (
+	appendBurst     = 300
+	appendPerSecond = 1
+)
+
 func NewHandler(service *Service, groups *store.Groups) *Handler {
-	return &Handler{service: service, groups: groups}
+	return &Handler{service: service, groups: groups, appends: limits.NewKeyed(appendPerSecond, appendBurst)}
 }
 
 func (h *Handler) RegisterRoutes(g *echo.Group, requireSession echo.MiddlewareFunc) {
@@ -133,6 +145,12 @@ type appendLogRequest struct {
 }
 
 func (h *Handler) appendLog(c *echo.Context) error {
+	acc, _ := auth.AccountFromContext(c)
+	// Per account, not per list: a member flooding a log can't use up the
+	// owner's budget to remove them.
+	if err := h.appends.Check(acc.ID); err != nil {
+		return err
+	}
 	groupID := c.Param("id")
 	if _, err := h.requireMember(c, groupID); err != nil {
 		return err
@@ -146,7 +164,6 @@ func (h *Handler) appendLog(c *echo.Context) error {
 		return err
 	}
 
-	acc, _ := auth.AccountFromContext(c)
 	g, err := h.service.AppendEntry(c.Request().Context(), acc.ID, groupID, raw, sig)
 	if err != nil {
 		return err

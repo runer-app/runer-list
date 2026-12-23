@@ -288,8 +288,9 @@ func (g *Groups) AppendEntry(ctx context.Context, entry LogEntry, newHeadHash []
 }
 
 // applyInviteChange updates the invite mirror and, for a closed invite,
-// its package row, so the server stops handing out a package whose list
-// key is no longer meant to be usable.
+// its package row, emptying the package: the list key in it is no longer
+// meant to be usable, so an old link plus a copy of the database must not
+// open the list.
 func applyInviteChange(ctx context.Context, tx pgx.Tx, groupID string, c InviteChange) error {
 	if c.Open != nil {
 		if _, err := tx.Exec(ctx, `INSERT INTO group_invites (group_id, invite_pub, expires_at, open) VALUES ($1, $2, $3, true)`,
@@ -309,7 +310,7 @@ func applyInviteChange(ctx context.Context, tx pgx.Tx, groupID string, c InviteC
 		if c.Joined {
 			column = "consumed_at"
 		}
-		if _, err := tx.Exec(ctx, `UPDATE invites SET `+column+` = now()
+		if _, err := tx.Exec(ctx, `UPDATE invites SET `+column+` = now(), package = ''
 			WHERE group_id = $1 AND invite_pub = $2 AND consumed_at IS NULL AND revoked_at IS NULL`,
 			groupID, c.Close); err != nil {
 			return fmt.Errorf("close invite package: %w", err)
@@ -319,7 +320,7 @@ func applyInviteChange(ctx context.Context, tx pgx.Tx, groupID string, c InviteC
 		if _, err := tx.Exec(ctx, `UPDATE group_invites SET open = false WHERE group_id = $1 AND open`, groupID); err != nil {
 			return fmt.Errorf("void invites: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE invites SET revoked_at = now()
+		if _, err := tx.Exec(ctx, `UPDATE invites SET revoked_at = now(), package = ''
 			WHERE group_id = $1 AND invite_pub IS NOT NULL AND consumed_at IS NULL AND revoked_at IS NULL`,
 			groupID); err != nil {
 			return fmt.Errorf("void invite packages: %w", err)

@@ -83,7 +83,7 @@ func TestInviteJoinApproveFlow(t *testing.T) {
 }
 
 func TestSecondJoinOnConsumedInviteRejected(t *testing.T) {
-	baseURL, _ := newTestServer(t, auth.DefaultChallengeTTL)
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
 	ctx := context.Background()
 
 	alice := newClient(t, baseURL)
@@ -110,6 +110,9 @@ func TestSecondJoinOnConsumedInviteRejected(t *testing.T) {
 	require.NoError(t, carol.Signup(ctx, []byte("carol-bundle")))
 	_, err = carol.JoinInvite(ctx, inviteID, []byte("name"), mac([]byte(inviteID+b64pub(carol))))
 	require.Error(t, err, "a consumed invite must reject further join requests")
+	_, err = carol.GetInvitePackage(ctx, inviteID)
+	requireAPIError(t, err, "invite_not_usable")
+	require.Empty(t, storedPackage(t, ctx, pool, inviteID))
 }
 
 func TestExpiredInviteRejected(t *testing.T) {
@@ -138,7 +141,7 @@ func TestExpiredInviteRejected(t *testing.T) {
 }
 
 func TestRevokedInviteRejected(t *testing.T) {
-	baseURL, _ := newTestServer(t, auth.DefaultChallengeTTL)
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
 	ctx := context.Background()
 
 	alice := newClient(t, baseURL)
@@ -153,6 +156,7 @@ func TestRevokedInviteRejected(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, alice.RevokeInvite(ctx, inviteID))
+	require.Empty(t, storedPackage(t, ctx, pool, inviteID))
 
 	_, err = bob.JoinInvite(ctx, inviteID, []byte("name"), mac([]byte(inviteID+b64pub(bob))))
 	require.Error(t, err)

@@ -1,5 +1,7 @@
 # When app/, server/ or protocol/ changes: dependency audit, lint, types,
 # formatting, the unit tests and the e2e suite against the real server.
+# app-release runs it too, before it publishes, so the actions are pinned to
+# commits, not tags.
 name: app-ci
 
 on:
@@ -8,6 +10,13 @@ on:
     paths: [app/**, server/**, protocol/**, .github/workflows/app-ci.yml]
   pull_request:
     paths: [app/**, server/**, protocol/**, .github/workflows/app-ci.yml]
+  workflow_call:
+    inputs:
+      # A new advisory about a dependency must not hold up an urgent release.
+      # Unset (so false) on a push or pull request.
+      skip_audit:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,25 +34,28 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: app
       - run: sudo apt-get update && sudo apt-get install -y $TAURI_DEPS
       - run: npm ci
       # Known vulnerabilities in the dependencies fail the build (ignores, with
       # reasons, in .cargo/audit.toml).
-      - run: cargo install cargo-audit --locked
-      - run: cargo audit
-      - run: npm audit --omit=dev
+      - if: ${{ !inputs.skip_audit }}
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+          npm audit --omit=dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: npm run lint
@@ -51,7 +63,7 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:layout -w @runer/ui
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum

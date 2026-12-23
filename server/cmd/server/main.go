@@ -69,7 +69,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go daily(ctx, purgeSessions(pool))
+	go daily(ctx, purge(pool))
 
 	// Blocks until ctx is cancelled, then shuts down gracefully (10s).
 	return echo.StartConfig{
@@ -108,8 +108,8 @@ func daily(ctx context.Context, job func(context.Context)) {
 	}
 }
 
-// purgeSessions is the retention job.
-func purgeSessions(pool *pgxpool.Pool) func(context.Context) {
+// purge is the retention job.
+func purge(pool *pgxpool.Pool) func(context.Context) {
 	purger := retention.NewPurger(pool, retention.RealClock{})
 	return func(ctx context.Context) {
 		report, err := purger.PurgeOnce(ctx)
@@ -117,6 +117,6 @@ func purgeSessions(pool *pgxpool.Pool) func(context.Context) {
 			slog.Error("retention purge failed", "error", err)
 			return
 		}
-		slog.Info("retention purge complete", "sessions", report.Sessions)
+		slog.Info("retention purge complete", "sessions", report.Sessions, "invite_packages", report.InvitePackages)
 	}
 }

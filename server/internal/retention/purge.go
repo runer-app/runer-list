@@ -1,7 +1,7 @@
 // Package retention implements the daily purge job, which deletes expired
-// sessions. Deleted lists and accounts need no job: they are removed at
-// once. The clock is injectable so tests can simulate time passing
-// without sleeping.
+// sessions and empties the packages of closed and expired invites. Deleted
+// lists and accounts need no job: they are removed at once. The clock is
+// injectable so tests can simulate time passing without sleeping.
 package retention
 
 import (
@@ -36,6 +36,8 @@ func NewPurger(pool *pgxpool.Pool, clock Clock) *Purger {
 // Report counts what PurgeOnce actually removed, for logging/tests.
 type Report struct {
 	Sessions int
+	// InvitePackages counts the invites whose package was emptied.
+	InvitePackages int
 }
 
 // PurgeOnce runs a single pass. It is safe to call repeatedly (e.g. daily)
@@ -45,7 +47,23 @@ func (p *Purger) PurgeOnce(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("purge sessions: %w", err)
 	}
-	return Report{Sessions: sessions}, nil
+	packages, err := p.purgeInvitePackages(ctx)
+	if err != nil {
+		return Report{}, fmt.Errorf("purge invite packages: %w", err)
+	}
+	return Report{Sessions: sessions, InvitePackages: packages}, nil
+}
+
+// purgeInvitePackages empties the package of every invite that is no longer
+// usable. Closing an invite empties it at once, so this is for the expired
+// ones, and for those closed by a server from before that.
+func (p *Purger) purgeInvitePackages(ctx context.Context) (int, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE invites SET package = ''
+		WHERE package <> '' AND (consumed_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at < $1)`, p.clock.Now())
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // purgeSessions deletes sessions that expired, past their absolute ceiling or

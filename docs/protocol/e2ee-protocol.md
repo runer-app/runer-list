@@ -253,7 +253,7 @@ Link ── sent over Signal / mail / in person ──────────�
                                                  {subject = Bob, subject_agree, invite,
                                                   invite_proof = Ed25519(invite key, join message)}
                      check rules 1–12, append,
-                     close the invite, stop serving the package
+                     close the invite, delete the package
 Alice's app, when next online: `group` frame → "Bob joined via link"
 ```
 
@@ -285,7 +285,7 @@ Nothing in the log commits to `K_0`, so at epoch 0 check 5 has nothing to open: 
 
 **Residual risk: the link is a key.** Whoever opens it first joins and can read the list's history under `K_e`. The mitigations: a short expiry (the app defaults to 48 hours), single use, the owner is notified of every join and can remove the joiner with rotation (§8.1), and the optional **safety code** (below) lets both sides check afterwards.
 
-**Revoking.** The owner appends `uninvite`; the server then stops serving the package. `DELETE /invites/{id}` alone only stops serving the package; the log invite stays open for anyone who already fetched it. Because an unused link still carries `K_e`, the owner's app appends a `rotate` the next time it is online after an `uninvite`, or after an unused invite expires. Any epoch change voids every open invite (rule 12); the app offers to send a new link.
+**Revoking.** The owner appends `uninvite`; the server then deletes the package. `DELETE /invites/{id}` alone only deletes the package; the log invite stays open for anyone who already fetched it. Because an unused link still carries `K_e`, the owner's app appends a `rotate` the next time it is online after an `uninvite`, or after an unused invite expires. Any epoch change voids every open invite (rule 12); the app offers to send a new link.
 
 ## 6.2 Approve-first invite
 
@@ -485,7 +485,7 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 - Socket close and access denial on removal.
 - A list's signed deletion (§8.5): checked before anything is deleted, given only to the account that made it.
 - The Inbox: created with the account; not deletable; no `add` or `invite` on it.
-- Invites: owner-only, single-use, ≤ 7-day expiry, revocable, rate-limited joins; a link invite's package stops being served once its log invite closes.
+- Invites: owner-only, single-use, ≤ 7-day expiry, revocable, rate-limited joins; the package is deleted once the invite is used, revoked, voided or expired, so an old link and a later copy of the database don't open the list together.
 - Rate limits, size limits and proof-of-work ([Self-hosting](../self-hosting.md#limits-at-a-glance)).
 - Lists per account and people per list, counted from what the server stores (memberships, open invites): refusals only, never a removal.
 

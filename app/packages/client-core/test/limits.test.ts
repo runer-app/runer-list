@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { ApiError, retryRateLimited } from '../src/account/account.js';
+import { ApiError, PROTOCOL_LEVEL, retryRateLimited } from '../src/account/account.js';
 import { ClientCore, type ClientCoreOptions } from '../src/core/core.js';
 import { InviteError } from '../src/invite/join.js';
 import type { HttpResponse, Transport } from '../src/platform/index.js';
@@ -41,7 +41,7 @@ function value<T>(r: Readable<T>): T {
 
 const tooMany = (retryAfter: string): HttpResponse => ({
   status: 429,
-  headers: { 'retry-after': retryAfter },
+  headers: { 'retry-after': retryAfter, 'runer-protocol': String(PROTOCOL_LEVEL) },
   body: { error: { code: 'rate_limited' } },
 });
 
@@ -60,6 +60,23 @@ function limitedOnce(inner: Transport, path: string, retryAfter: string, times =
   };
   return t;
 }
+
+/** `inner`, answering every log append with a 429 while `on`, and counting them. */
+function appendsLimited(inner: Transport): Transport & { on: boolean; refused: number } {
+  const t = {
+    on: false,
+    refused: 0,
+    request: async (method: string, p: string, body?: unknown) => {
+      if (!t.on || method !== 'POST' || !p.endsWith('/log')) return inner.request(method, p, body);
+      t.refused++;
+      return tooMany('0.01');
+    },
+    openSocket: (p: string) => inner.openSocket(p),
+  };
+  return t;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('plan limits', () => {
   test('a list past the limit is refused with the limit, and leaves nothing behind', async () => {
@@ -139,6 +156,59 @@ describe('rate limits', () => {
     await alice.createList('After a wait');
     expect(t.refused).toBe(1);
     expect(value(alice.lists).map((l) => l.name)).toContain('After a wait');
+  });
+
+  test('a log append that keeps being refused is sent four times, then left until the next refresh', async () => {
+    server = new MemoryServer();
+    const t = appendsLimited(server.transport());
+    const [alice, bob] = [await person(t), await person()];
+    const list = await alice.createList('Groceries');
+    const { link } = await alice.list(list).createInvite();
+    await (await bob.invites.open(link)).join();
+    const members = () => value(alice.lists).find((l) => l.id === list)?.members.length;
+    await until('Bob in the list', () => members() === 2);
+
+    // Bob leaves, so Alice's app changes the list key by itself, and is refused.
+    t.on = true;
+    await bob.list(list).leave();
+    await until('the refusals', () => t.refused >= 4);
+    await pause(300);
+    expect(t.refused).toBe(4);
+    expect(server.groups.get(list)!.epoch).toBe(0);
+
+    server.drop();
+    await until('the next try', () => t.refused >= 8);
+    await pause(300);
+    // One refresh or two: the server names each list on connect, and those named during the first make one more.
+    const refused = t.refused;
+    expect([8, 12]).toContain(refused);
+    await pause(300);
+    expect(t.refused).toBe(refused);
+
+    // Nothing was lost: once the server takes it again, the key changes.
+    t.on = false;
+    server.drop();
+    await until('the new key', () => server.groups.get(list)!.epoch === 1);
+    expect(t.refused).toBe(refused);
+  });
+
+  test('leaving a list while refused fails after four tries and keeps the list', async () => {
+    server = new MemoryServer();
+    const t = appendsLimited(server.transport());
+    const [alice, bob] = [await person(), await person(t)];
+    const list = await alice.createList('Groceries');
+    const { link } = await alice.list(list).createInvite();
+    await (await bob.invites.open(link)).join();
+
+    t.on = true;
+    await expect(bob.list(list).leave()).rejects.toMatchObject({ status: 429 });
+    await pause(300);
+    expect(t.refused).toBe(4);
+    expect(value(bob.lists).map((l) => l.id)).toContain(list);
+
+    t.on = false;
+    await bob.list(list).leave();
+    expect(value(bob.lists).map((l) => l.id)).not.toContain(list);
   });
 
   test('a wait over a minute, or a fourth 429 in a row, fails instead', async () => {

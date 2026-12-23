@@ -31,7 +31,7 @@ Point the platform's health check at `GET /healthz`.
 
 ## Shape of a deployment
 
-One container, one PostgreSQL database. There's no Redis, no object storage and no worker process. Migrations are embedded in the binary and run on startup. The daily session purge runs inside the server process.
+One container, one PostgreSQL database. There's no Redis, no object storage and no worker process. Migrations are embedded in the binary and run on startup. The daily [purge](#data-retention) runs inside the server process.
 
 ```text
 client ──HTTPS/WSS──► reverse proxy (TLS) ──► server:8080 ──► PostgreSQL
@@ -55,9 +55,9 @@ client ──HTTPS/WSS──► load balancer ──┼──► server:8080 ─
 
 What the instances share lives in PostgreSQL: login and rekey challenges, the join limit per invite, and live updates, which reach the other instances through `LISTEN/NOTIFY`. So each instance keeps **one PostgreSQL connection open for listening**: `DATABASE_URL` must reach PostgreSQL directly or through a pooler in session mode, not one in transaction mode, which can't carry `LISTEN`. That holds for a single instance too. The server checks this at startup: it sends itself a probe over `LISTEN/NOTIFY` and, if it doesn't arrive within 5 s, exits with `PostgreSQL did not deliver a LISTEN/NOTIFY probe within 5s: DATABASE_URL likely goes through a connection pooler in transaction mode, which can't carry LISTEN; use a direct or session-mode connection (see docs/self-hosting.md)`. If an instance loses that connection, it closes its WebSockets and refuses new ones (`503`) until it listens again; the app reconnects and catches up.
 
-Some limits are **per instance**, so N instances allow N times as much: the per-IP limits on login challenges, sign-ups and invite package reads, the WebSocket connections per account and the sync writes per account. The proof-of-work, not the counter, is what makes sign-up spam expensive. The join limit per invite, the lists per account and the people per list are shared.
+Some limits are **per instance**, so N instances allow N times as much: the per-IP limits on login challenges, sign-ups and invite package reads, the WebSocket connections per account, and the sync writes and membership log entries per account. The proof-of-work, not the counter, is what makes sign-up spam expensive. The join limit per invite, the lists per account and the people per list are shared.
 
-The session purge runs on every instance. Its deletes are idempotent, so this only repeats work.
+The [retention purge](#data-retention) runs on every instance. It is idempotent, so this only repeats work.
 
 **Upgrading to several instances.** A rolling upgrade from a version that ran single-instance only is safe: old and new instances can run side by side for the overlap, and no edit is lost. Edits made through an old instance reach clients connected to new ones at their next catch-up rather than live. Each instance holds one more database connection than before (the listener), so leave room under PostgreSQL's `max_connections`.
 
@@ -118,9 +118,10 @@ Deleting is immediate. There is no retention window and no way to undo a deletio
 | A deleted list (with log, memberships, invites, join requests, updates and snapshots) | At once, for every member |
 | The owner's signed deletion of a list: the list's id, the owner's account id, a signature and an order number, nothing about the list's name, content or members, and no time | With the owner's account; before that only when the account has more than 1000, oldest first. The owner's other devices use it to tell a deleted list from a lost one ([E2EE §8.5](protocol/e2ee-protocol.md#85-deleting-a-list)) |
 | A deleted account | At once, with every list it owns, its signed list deletions, its sessions and its join requests. Its public keys stay only inside the signed history of lists it had joined and that still exist, where the other members need them to verify what it wrote ([E2EE §8.4](protocol/e2ee-protocol.md#84-deleting-an-account)). |
-| Sessions | At once on logout, account key change or account deletion; expired ones by a purge that runs at startup and then every 24 hours |
+| An invite's package, sealed with the secret in the link; a link invite's holds the list key | At once when the invite is used, revoked or voided by a key change; on expiry, by the purge. The rest of the invite's row stays while the list exists |
+| Sessions | At once on logout, account key change or account deletion; expired ones by the purge |
 
-Each purge logs one `retention purge complete` line with the count. Deleted data stays in your [backups](#backups) for as long as you keep them.
+The purge runs at startup and then every 24 hours, and logs one `retention purge complete` line with the counts. Deleted data stays in your [backups](#backups) for as long as you keep them.
 
 ## Limits at a glance
 
@@ -133,6 +134,7 @@ Each purge logs one `retention purge complete` line with the count. Deleted data
 | Lists per account | 50 owned, the Inbox aside (configurable) |
 | People per list | 1 besides the owner, open invites included (configurable) |
 | Sync writes | 50/s per connection, and 300 per minute per account per instance (configurable) |
+| Membership log entries (invites, adds, removals, leaves, key changes) | 300 at once then 60 per minute, per account per instance |
 | Join requests and link-invite accepts | 10 per invite (burst), then 10 a day, shared by all instances |
 | Invite lifetime | 7 days |
 | Log entry `ts` | at most 5 minutes in the future |

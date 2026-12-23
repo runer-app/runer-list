@@ -1,8 +1,9 @@
 # Installers for macOS, Windows and Linux, as a release on GitHub. All builds
-# upload to a draft, so nothing is public until every platform is there. On an
-# `app-v*` tag the publish job then publishes it, with the tag's message as its
-# notes, and installed copies find it through the update feed. Run by hand, the
-# workflow stops at the draft, to try a build.
+# upload to a draft, so nothing is public until every platform is there and
+# the app-ci checks passed on the same commit. On an `app-v*` tag the publish
+# job then publishes it, with the tag's message as its notes, and installed
+# copies find it through the update feed. Run by hand, the workflow stops at
+# the draft, to try a build.
 #
 # Reads these repository settings: the variables RUNER_SERVER (required: the
 # server the app suggests), UPDATER_PUBKEY, MACOS_SIGNING_IDENTITY, and the
@@ -32,6 +33,14 @@ defaults:
     working-directory: app
 
 jobs:
+  # The checks of app-ci on this commit, beside the builds. They get no secrets.
+  check:
+    uses: ./.github/workflows/app-ci.yml
+    permissions:
+      contents: read
+    with:
+      skip_audit: true
+
   build:
     strategy:
       fail-fast: false
@@ -120,7 +129,7 @@ jobs:
           args: ${{ matrix.args }}
 
   publish:
-    needs: build
+    needs: [check, build]
     if: startsWith(github.ref, 'refs/tags/app-v')
     runs-on: ubuntu-latest
     # No checkout: this job has write access and needs nothing from the repo.

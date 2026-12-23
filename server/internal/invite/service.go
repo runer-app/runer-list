@@ -89,21 +89,14 @@ func (s *Service) CreateInvite(ctx context.Context, groupID, callerAccountID, id
 }
 
 // GetPackage returns the invite's opaque package. Available to anyone who
-// holds the invite id (that's the whole trust model — see E2EE §6),
-// except once revoked or past expiry: those stop leaking package
-// bytes at all. Consumed alone does not block reading it back; the single-
-// use gate is Join, not this.
+// holds the invite id (that's the whole trust model — see E2EE §6) while
+// the invite is usable. Consumed or revoked, its package is empty.
 func (s *Service) GetPackage(ctx context.Context, id string) ([]byte, error) {
 	inv, err := s.invites.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if inv.RevokedAt != nil || time.Now().After(inv.ExpiresAt) {
-		return nil, ErrNotUsable
-	}
-	// A link invite's package holds the list key: once joined, nobody else
-	// gets it.
-	if inv.InvitePub != nil && inv.ConsumedAt != nil {
+	if !inv.Usable(time.Now()) {
 		return nil, ErrNotUsable
 	}
 	return inv.Package, nil
