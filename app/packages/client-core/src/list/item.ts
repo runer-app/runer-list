@@ -35,13 +35,15 @@ export interface ListSnapshot {
   updateNeeded?: 'doc' | 'log';
   /** Set while the server refuses the list for the account's list limit (`ListDoc.noRoom`): show it read-only. */
   noRoom?: true;
+  /** Set while some changes made here can't reach the server (`ListDoc.unsynced`); the list stays editable. */
+  unsynced?: true;
   /** Set while we ask whether to keep our list, which the server no longer has (`ListDoc.lost`): show it read-only. */
   lost?: true;
 }
 
 export class ListError extends Error {
   constructor(
-    readonly code: 'invalid-date' | 'invalid-reminder' | 'invalid-repeat',
+    readonly code: 'invalid-date' | 'invalid-reminder' | 'invalid-repeat' | 'too-long',
     message: string,
   ) {
     super(message);

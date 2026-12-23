@@ -8,7 +8,7 @@
  *   (`s/0` is our own whole state, kept by `startOver`)
  * - `cursor`:  `<acct>/<list>` the highest `seq` delivered (`since` for the next `sub`)
  * - `cursor-sig`: `<acct>/<list>` the `sig` of the update at the cursor, to tell whether the server still holds it
- * - `outbox`:  `<acct>/<list>/<cid>` a sealed update not yet acknowledged
+ * - `outbox`:  `<acct>/<list>/<cid>` a sealed update not yet acknowledged, with `refused` when the server never will
  * - `created`: `<acct>/<list>` the genesis of a list made here that the server hasn't accepted yet
  */
 
@@ -34,6 +34,8 @@ export interface OutboxItem {
   cid: string;
   list: ListId;
   msg: WireMsg;
+  /** The server refused it for good, with this code: kept on this device, never sent again. */
+  refused?: string;
 }
 
 /** A list's stored content, oldest first: snapshots (by `covers_seq`), then updates (by `seq`). */
@@ -185,7 +187,8 @@ export class ContentStore {
     const prefix = list === undefined ? `${this.account}/` : this.prefix(list);
     for await (const [key, v] of this.store.range('outbox', prefix)) {
       const [l, cid] = key.slice(this.account.length + 1).split('/') as [ListId, string];
-      out.push({ list: l, cid, msg: fromBytes<WireMsg>(v) });
+      const { refused, ...msg } = fromBytes<WireMsg & { refused?: string }>(v);
+      out.push({ list: l, cid, msg, ...(refused === undefined ? {} : { refused }) });
     }
     return out;
   }
@@ -213,8 +216,9 @@ export class ContentStore {
     });
   }
 
-  async dropOutbox(item: OutboxItem): Promise<void> {
-    await this.store.delete('outbox', `${this.prefix(item.list)}${item.cid}`);
+  /** The server will never take this one: it stays, marked. */
+  async refuse(item: OutboxItem, code: string): Promise<void> {
+    await this.store.put('outbox', `${this.prefix(item.list)}${item.cid}`, toBytes({ ...item.msg, refused: code }));
   }
 
   /** Everything about one list: content, cursor, outbox. */

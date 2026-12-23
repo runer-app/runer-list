@@ -841,6 +841,7 @@
               value={focused === row.key ? typed : row.text}
               placeholder={focused === row.key ? t(LINE_PLACEHOLDER[row.type]) : ''}
               aria-label={t('editor.lineLabel')}
+              data-beside={row.item.title.length - row.text.length}
               onfocus={() => enter(row.key, row.text)}
               oninput={(e) => typeLine(e, row)}
               onkeydown={(e) => keyOnLine(e, row)}

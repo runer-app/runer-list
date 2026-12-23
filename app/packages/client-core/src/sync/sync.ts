@@ -18,6 +18,7 @@ import { toBase64url } from '../base64url.js';
 import { logReason } from '../log-reason.js';
 import { joinInvite, type OpenedInvite } from '../invite/join.js';
 import type { ListId, ListState, OpenedContent } from '../platform/vault.js';
+import { Retries } from './retries.js';
 import { splitUpdate } from './split.js';
 import { announceList, catchUp, deletedByUs, deleteList, newList, refreshLists } from './logs.js';
 import { leaveList, rotateIfDue, rotationDue } from './members.js';
@@ -33,6 +34,8 @@ export interface SyncOptions {
   snapshotDelayMs?: () => number;
   /** Sync §2: reconnect backoff. */
   backoff?: { firstMs: number; maxMs: number; jitterMs: number };
+  /** Sync §5: the waits before a list the server failed on is tried again. */
+  retry?: { firstMs: number; maxMs: number };
   /** E2EE §4.4: refetch every list's head at least this often. */
   headRefreshMs?: number;
   /** How long a background wake may take to catch up (`wake`). */
@@ -52,7 +55,7 @@ type Frame =
   | { t: 'update'; list: ListId; seq: number; msg: WireMsg }
   | { t: 'synced'; list: ListId; head: number; since_sig?: string }
   | { t: 'ack'; cid: string; seq: number }
-  | { t: 'error'; cid?: string; code: string; detail?: string }
+  | { t: 'error'; cid?: string; list?: ListId; code: string; detail?: string }
   | { t: 'group'; group: ListId; head_seq: number }
   | { t: 'settings'; gen: number }
   | { t: 'bye'; reason: string };
@@ -82,6 +85,12 @@ class Replica {
   rereadWait = 0;
   rereadTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The writes the server couldn't store since its last trouble with this list, and whether it takes others meanwhile. */
+  readonly failed = new Set<string>();
+  takesOthers = false;
+  /** The outbox holds a write the server refused for good. */
+  refused = false;
+
   constructor(readonly list: ListId) {}
 
   stopTimers(): void {
@@ -105,6 +114,7 @@ const DEFAULTS = {
   snapshotAfter: { updates: 200, bytes: 1024 * 1024 },
   snapshotDelayMs: () => Math.random() * 30_000,
   backoff: { firstMs: 1000, maxMs: 30_000, jitterMs: 1000 },
+  retry: { firstMs: 1000, maxMs: 5 * 60_000 },
   headRefreshMs: 60 * 60 * 1000,
   wakeMs: 20_000,
   rereadMs: 60_000,
@@ -129,6 +139,11 @@ export class Sync {
   private readonly unannounced = new Map<ListId, WireEntry>();
   /** Lists being left on this device: our own leave makes the server drop them, which is no news to us. */
   private readonly leaving = new Set<ListId>();
+  /** Lists with writes the server couldn't store, and lists whose `sub` it refused or failed on. */
+  private readonly writes: Retries<Replica>;
+  private readonly subs: Retries<Replica>;
+  /** The lists of each `sub` sent on this connection, by `cid`: refused for its rate, it is refused whole. */
+  private readonly subFrames = new Map<string, ListId[]>();
   private queue: Promise<void> = Promise.resolve();
   private reconcileQueued = false;
   private attempt = 0;
@@ -145,6 +160,8 @@ export class Sync {
   ) {
     this.opts = { ...DEFAULTS, ...opts };
     this.store = new ContentStore(account.platform.storage, account.handle);
+    this.writes = new Retries(this.opts.retry, (lists) => void this.run(() => this.probe(lists)));
+    this.subs = new Retries(this.opts.retry, (lists) => this.subscribe(lists));
   }
 
   get connection(): Readable<ConnectionState> {
@@ -240,6 +257,8 @@ export class Sync {
     for (const off of this.unhook.splice(0)) off();
     for (const r of this.replicas.values()) r.stopTimers();
     clearTimeout(this.rereadBatch);
+    this.writes.stop();
+    this.subs.stop();
     this.socket?.close();
     this.socket = null;
     await this.queue;
@@ -322,7 +341,8 @@ export class Sync {
 
   /**
    * Resolves once nothing is in flight: connected, every list caught up, the
-   * outbox empty and no list refresh waiting. For tests and "all saved" indicators.
+   * outbox empty and no list refresh waiting. Writes the server refused for good, and lists it failed on
+   * `GIVE_UP_AFTER` times in a row, aren't waited for. For tests and "all saved" indicators.
    */
   async settled(timeoutMs = 10_000): Promise<void> {
     const end = Date.now() + timeoutMs;
@@ -335,8 +355,11 @@ export class Sync {
         this.unannounced.size > 0 ||
         this.inflight.size > 0 ||
         this.waiting.length > 0 ||
-        [...this.replicas.values()].some((r) => r.catchingUp || r.local.length > 0) ||
-        (await this.store.outbox()).some((i) => this.replicas.get(i.list)?.lost !== true);
+        [...this.replicas.values()].some((r) => (r.catchingUp && this.subs.tries(r) < GIVE_UP_AFTER) || r.local.length > 0) ||
+        (await this.store.outbox()).some((i) => {
+          const r = this.replicas.get(i.list);
+          return i.refused === undefined && r?.lost !== true && (r === undefined || this.writes.tries(r) < GIVE_UP_AFTER);
+        });
       // Something queued meanwhile (a connect that just came up subscribes on the queue): look again.
       if (!busy && queue === this.queue) return;
       if (Date.now() > end) {
@@ -410,6 +433,8 @@ export class Sync {
   private async load(r: Replica): Promise<void> {
     const c = await this.store.load(r.list);
     const outbox = await this.store.outbox(r.list);
+    r.refused = outbox.some((i) => i.refused !== undefined);
+    this.showUnsynced(r);
     const msgs = [...c.snapshots.map((s) => s.msg), ...c.updates.map((u) => u.msg), ...outbox.map((o) => o.msg)];
     let opened: OpenedContent[];
     try {
@@ -428,6 +453,7 @@ export class Sync {
   private async forget(list: ListId): Promise<void> {
     const r = this.replicas.get(list);
     r?.stopTimers();
+    if (r !== undefined) for (const retries of [this.writes, this.subs]) retries.done(r);
     this.replicas.delete(list);
     this.unannounced.delete(list);
     for (const [cid, item] of this.inflight) if (item.list === list) this.inflight.delete(cid);
@@ -611,6 +637,7 @@ export class Sync {
     void this.account.syncSettings().catch(() => undefined);
     void this.run(async () => {
       this.subscribe([...this.replicas.values()].filter((r) => r.loaded));
+      this.writes.now();
       for (const item of await this.store.outbox()) this.send(item);
       await this.announce();
     });
@@ -620,6 +647,7 @@ export class Sync {
     this.socket = null;
     this.inflight.clear();
     this.waiting = [];
+    this.subFrames.clear();
     for (const r of this.replicas.values()) r.catchingUp = r.synced = false;
     if (this.state.value !== 'signed-out') {
       this.state.set('offline');
@@ -697,13 +725,16 @@ export class Sync {
     const replicas = all.filter((r) => !this.unannounced.has(r.list) && !r.lost);
     if (this.socket === null || replicas.length === 0) return;
     for (const r of replicas) {
+      this.subs.trying(r);
       r.catchingUp = true;
       r.synced = false;
       r.held = { updates: [] };
     }
     this.opts.log(`sync: subscribing to ${replicas.length} lists`);
     // At most 500 subscriptions per connection (Sync §6); lists are few.
-    this.socket.send({ t: 'sub', lists: replicas.map((r) => ({ list: r.list, since: r.since })) });
+    const cid = newCid();
+    this.subFrames.set(cid, replicas.map((r) => r.list));
+    this.socket.send({ t: 'sub', cid, lists: replicas.map((r) => ({ list: r.list, since: r.since })) });
   }
 
   // --- outgoing --------------------------------------------------------
@@ -819,12 +850,66 @@ export class Sync {
   /**
    * Sends a write, or queues it while `MAX_INFLIGHT` are in flight: a whole outbox sent at once would be refused by
    * the server's rate limits (Sync §6), and in a burst by its flood guard, whose refusal names no write to retry.
+   * While the server can't store a list's writes they stay in the outbox, except for a `probe`.
    */
-  private send(item: OutboxItem & { coversSeq?: number }): void {
+  private send(item: OutboxItem & { coversSeq?: number }, probe = false): void {
+    if (item.refused !== undefined) return;
     if (this.socket === null || this.unannounced.has(item.list) || this.replicas.get(item.list)?.lost) return;
-    if (this.inflight.size >= MAX_INFLIGHT) return void this.waiting.push(item);
+    const r = this.replicas.get(item.list);
+    if (!probe && r !== undefined && this.writes.waiting(r) && (!r.takesOthers || r.failed.has(item.cid))) return;
+    if (!probe && this.inflight.size >= MAX_INFLIGHT) return void this.waiting.push(item);
     this.inflight.set(item.cid, item);
     this.socket.send(writeFrame(item));
+  }
+
+  /** The server couldn't store a write (Sync §5): it stays in the outbox, and its list waits without a place in flight. */
+  private storeFailed(item: OutboxItem): void {
+    const r = this.replicas.get(item.list);
+    if (r === undefined) return;
+    if (!r.failed.has(item.cid)) r.takesOthers = false;
+    r.failed.add(item.cid);
+    this.writes.failed(r);
+    if (!r.takesOthers) this.waiting = this.waiting.filter((i) => i.list !== item.list);
+    this.showUnsynced(r);
+  }
+
+  /** Tries a list again: one write that failed, a different one each time, and one that hasn't, so one that always fails holds back no other. */
+  private async probe(lists: Replica[]): Promise<void> {
+    if (this.socket === null) return; // the next connection tries
+    for (const r of lists) {
+      const items = (await this.store.outbox(r.list)).filter((i) => i.refused === undefined);
+      if (items.length === 0) this.recovered(r);
+      const failed = items.filter((i) => r.failed.has(i.cid));
+      const again = failed[(this.writes.tries(r) - 1) % failed.length];
+      const other = items.find((i) => !r.failed.has(i.cid));
+      for (const i of [again, other]) if (i !== undefined && !this.inflight.has(i.cid)) this.send(i, true);
+    }
+  }
+
+  /** The server took a write of a list it had failed on, or refused one for good: the rest of the outbox goes too. */
+  private async settledOne(r: Replica, cid: string): Promise<void> {
+    if (this.writes.tries(r) === 0) return;
+    const over = r.failed.delete(cid); // one that failed went through: the trouble is over for all
+    if (over) r.failed.clear();
+    const news = over || !r.takesOthers;
+    r.takesOthers = true;
+    // The rest is on its way already; the last one to land looks again.
+    if (!news && [...this.inflight.values(), ...this.waiting].some((i) => i.list === r.list)) return;
+    const left = (await this.store.outbox(r.list)).filter((i) => i.refused === undefined);
+    if (left.length === 0) return this.recovered(r);
+    const onTheWay = new Set([...this.inflight.keys(), ...this.waiting.map((i) => i.cid)]);
+    for (const i of left) if (!r.failed.has(i.cid) && !onTheWay.has(i.cid)) this.send(i);
+  }
+
+  private recovered(r: Replica): void {
+    this.writes.done(r);
+    r.failed.clear();
+    r.takesOthers = false;
+    this.showUnsynced(r);
+  }
+
+  private showUnsynced(r: Replica): void {
+    r.doc.setUnsynced(r.refused || this.writes.tries(r) >= UNSYNCED_AFTER);
   }
 
   /** Room in flight: the next waiting writes go. */
@@ -911,6 +996,7 @@ export class Sync {
         r.rereadWait = r.rereadAt = 0;
       }
     }
+    this.subs.done(r);
     const { snapshot, updates } = r.held;
     r.held = { updates: [] };
     r.catchingUp = false;
@@ -999,6 +1085,7 @@ export class Sync {
     if (r !== undefined) {
       if (advance) r.since = seq;
       r.counted([item]);
+      await this.settledOne(r, cid);
       this.maybeSnapshot(r);
     }
   }
@@ -1008,10 +1095,19 @@ export class Sync {
     if (item === undefined) {
       // Not about one of our writes: a subscription was refused or its catch-up failed.
       this.opts.log(`sync: ${f.code}`);
+      if (f.code === 'rate-limited') {
+        // The server is done with these lists, so asking again can't mix two catch-ups.
+        for (const list of f.list === undefined ? (this.subFrames.get(f.cid ?? '') ?? []) : [f.list]) {
+          const r = this.replicas.get(list);
+          if (r?.catchingUp) this.subs.failed(r);
+        }
+      }
       if (f.code === 'forbidden' || f.code === 'bad-request') this.reconcileSoon();
       return;
     }
-    if (f.code === 'rate-limited' && item.coversSeq === undefined) {
+    // An older server calls its own trouble `bad-request`, without a detail; real ones have one.
+    const serverError = f.code === 'rate-limited' ? f.detail === 'server-error' : f.code === 'bad-request' && f.detail === undefined;
+    if (f.code === 'rate-limited' && !serverError && item.coversSeq === undefined) {
       // Keeps its place in flight and goes again in a second, on this socket if it is still open; a new one resends the outbox.
       const socket = this.socket;
       setTimeout(() => {
@@ -1020,8 +1116,9 @@ export class Sync {
       return;
     }
     this.inflight.delete(item.cid);
+    if (serverError && item.coversSeq === undefined) this.storeFailed(item);
     this.next();
-    if (item.coversSeq !== undefined) return; // a snapshot is only a cache; the next one will do
+    if (serverError || item.coversSeq !== undefined) return; // a snapshot is only a cache; the next one will do
     switch (f.code) {
       case 'stale-epoch':
         return this.reseal(item.list);
@@ -1030,10 +1127,16 @@ export class Sync {
         // the list; it goes when the list is forgotten.
         this.reconcileSoon();
         return;
-      default:
-        // too-large, bad-request: a bug or an oversized edit; the edit stays in the document and in the next snapshot.
-        this.opts.log(`sync: ${f.code} for an update to ${item.list}; dropped`);
-        await this.store.dropOutbox(item);
+      default: {
+        // too-large, bad-request: a bug or an oversized edit. It stays here and the user is told; sending it again is no use.
+        this.opts.log(`sync: ${f.code} for an update to ${item.list}; kept on this device`);
+        await this.store.refuse(item, f.code);
+        const r = this.replicas.get(item.list);
+        if (r === undefined) return;
+        r.refused = true;
+        this.showUnsynced(r);
+        await this.settledOne(r, item.cid);
+      }
     }
   }
 
@@ -1046,7 +1149,7 @@ export class Sync {
     const old: OutboxItem[] = [];
     const fresh: OutboxItem[] = [];
     for (const [i, o] of opened.entries()) {
-      if (!('body' in o) || o.epoch >= epoch) continue;
+      if (!('body' in o) || o.epoch >= epoch || items[i]!.refused !== undefined) continue;
       old.push(items[i]!);
       fresh.push({ cid: newCid(), list, msg: toWire(await vault.sealContent(this.account.handle, list, 'update', o.body)) });
     }
@@ -1061,6 +1164,12 @@ export class Sync {
 
 /** Writes in flight at once on a socket, well under the server's per-socket limits (Sync §6). */
 const MAX_INFLIGHT = 20;
+
+/** Failures in a row (about 4 s) after which `settled` no longer waits for a list, so a background wake isn't held up. */
+const GIVE_UP_AFTER = 3;
+
+/** Failures in a row (about 30 s) after which a list shows that it isn't synced. */
+const UNSYNCED_AFTER = 6;
 
 /** Of plaintext: base64 and the header must fit a 512 KiB frame (Sync §6). */
 const MAX_UPDATE_BYTES = 350 * 1024;

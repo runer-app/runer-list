@@ -385,3 +385,82 @@ func TestServerNeverInterpretsUpdateContent(t *testing.T) {
 	require.Equal(t, marker, msg["ct"], "server must relay content byte-identical, never interpret it")
 	require.EqualValues(t, ack["seq"], got["seq"])
 }
+
+// What a client is told when the server itself fails (Sync §5): keep it and
+// try again, on a connection that goes on serving everything else.
+func requireServerError(t *testing.T, frame map[string]any) {
+	t.Helper()
+	require.Equal(t, "rate-limited", frame["code"])
+	require.Equal(t, "server-error", frame["detail"])
+}
+
+func TestFailedWriteIsTheServersFaultAndKeepsTheConnection(t *testing.T) {
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
+	ctx := context.Background()
+	alice := newClient(t, baseURL)
+	require.NoError(t, alice.Signup(ctx, []byte("x")))
+	broken, healthy := createList(t, ctx, alice), createList(t, ctx, alice)
+	_, err := pool.Exec(ctx, `CREATE FUNCTION fail_write() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'no space left'; END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER fail_write BEFORE INSERT ON list_updates FOR EACH ROW WHEN (NEW.list_id = '`+broken.ID+`') EXECUTE FUNCTION fail_write()`)
+	require.NoError(t, err)
+	repair := func() {
+		_, err := pool.Exec(ctx, `DROP TRIGGER IF EXISTS fail_write ON list_updates; DROP FUNCTION IF EXISTS fail_write()`)
+		require.NoError(t, err)
+	}
+	t.Cleanup(repair)
+
+	conn, err := alice.DialSync(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	for range 3 {
+		require.NoError(t, conn.SendUpdate(ctx, "b", alice.UpdateHeader(broken.ID, broken.Epoch, ""), "x"))
+		frame, err := conn.RecvUntil(ctx, isType("error"))
+		require.NoError(t, err)
+		require.Equal(t, "b", frame["cid"])
+		requireServerError(t, frame)
+		require.NoError(t, conn.SendUpdate(ctx, "h", alice.UpdateHeader(healthy.ID, healthy.Epoch, ""), "x"))
+		_, err = conn.RecvUntil(ctx, isAck("h"))
+		require.NoError(t, err)
+	}
+	repair()
+	require.NoError(t, conn.SendUpdate(ctx, "b", alice.UpdateHeader(broken.ID, broken.Epoch, ""), "x"))
+	_, err = conn.RecvUntil(ctx, isAck("b"))
+	require.NoError(t, err)
+}
+
+func TestFailedSubNamesTheListAndKeepsTheConnection(t *testing.T) {
+	for name, fault := range map[string]struct{ break_, repair string }{
+		"the access check": {`ALTER TABLE memberships RENAME TO memberships_away`, `ALTER TABLE IF EXISTS memberships_away RENAME TO memberships`},
+		"catch-up":         {`UPDATE list_updates SET msg = 'not json'`, `UPDATE list_updates SET msg = '{"sig":"x"}'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
+			ctx := context.Background()
+			alice := newClient(t, baseURL)
+			require.NoError(t, alice.Signup(ctx, []byte("x")))
+			l := createList(t, ctx, alice)
+			sendUpdate(t, ctx, alice, l, "one")
+			conn, err := alice.DialSync(ctx)
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+
+			_, err = pool.Exec(ctx, fault.break_)
+			require.NoError(t, err)
+			repair := func() {
+				_, err := pool.Exec(ctx, fault.repair)
+				require.NoError(t, err)
+			}
+			t.Cleanup(repair)
+			require.NoError(t, conn.Sub(ctx, l.ID, 0))
+			frame, err := conn.RecvUntil(ctx, isType("error"))
+			require.NoError(t, err)
+			require.Equal(t, l.ID, frame["list"])
+			requireServerError(t, frame)
+
+			repair()
+			require.NoError(t, conn.Sub(ctx, l.ID, 0))
+			_, err = conn.RecvUntil(ctx, isType("synced"))
+			require.NoError(t, err)
+		})
+	}
+}

@@ -293,6 +293,18 @@ func (h *Handler) sendError(ctx context.Context, conn *Conn, cid, code, detail s
 	_ = conn.send(ctx, frame)
 }
 
+// detailServerError marks a `rate-limited` whose cause is the server, not
+// the client (Sync §5). The code says "keep it and try again", which a
+// client that doesn't know the detail does too; anything else would make it
+// drop the write. The socket stays open: closing it would let one list that
+// always fails cut off all the others.
+const detailServerError = "server-error"
+
+// sendListFailed answers a `sub` for one list we couldn't serve.
+func (h *Handler) sendListFailed(ctx context.Context, conn *Conn, list string) {
+	_ = conn.send(ctx, map[string]any{"t": "error", "code": "rate-limited", "detail": detailServerError, "list": list})
+}
+
 func (h *Handler) handleSub(ctx context.Context, conn *Conn, f clientFrame) {
 	if !conn.subLimiter.Allow() {
 		h.sendError(ctx, conn, f.Cid, "rate-limited", "")
@@ -308,7 +320,11 @@ func (h *Handler) handleSub(ctx context.Context, conn *Conn, f clientFrame) {
 }
 
 func (h *Handler) subscribeOne(ctx context.Context, conn *Conn, l subList) {
-	if _, _, err := h.groups.Access(ctx, l.List, conn.accountID); err != nil {
+	if _, _, err := h.groups.Access(ctx, l.List, conn.accountID); err != nil && !errors.Is(err, store.ErrForbidden) {
+		slog.Error("list access check failed", "error", err)
+		h.sendListFailed(ctx, conn, l.List)
+		return
+	} else if err != nil {
 		h.sendError(ctx, conn, "", "forbidden", "not a member of "+l.List)
 		return
 	}
@@ -325,8 +341,8 @@ func (h *Handler) subscribeOne(ctx context.Context, conn *Conn, l subList) {
 		h.hub.unsubscribe(key, conn)
 		conn.unsubscribe(key)
 		if !errors.Is(err, errConnClosed) {
-			slog.Warn("catch-up failed", "error", err)
-			h.sendError(ctx, conn, "", "bad-request", "catch-up failed for "+l.List+"; resubscribe")
+			slog.Error("catch-up failed", "error", err)
+			h.sendListFailed(ctx, conn, l.List)
 		}
 		return
 	}
@@ -411,6 +427,10 @@ func (h *Handler) parseWrite(ctx context.Context, conn *Conn, f clientFrame) (hd
 	}
 
 	acc, err := h.accounts.GetByID(ctx, conn.accountID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.sendWriteError(ctx, conn, f.Cid, err)
+		return hdr, nil, false
+	}
 	if err != nil || hdr.Author != base64.RawURLEncoding.EncodeToString(acc.IdentitySignPub) {
 		h.sendError(ctx, conn, f.Cid, "forbidden", "header.author does not match the authenticated session")
 		return hdr, nil, false
@@ -418,7 +438,7 @@ func (h *Handler) parseWrite(ctx context.Context, conn *Conn, f clientFrame) (hd
 
 	msgBytes, err = json.Marshal(relayedMsg{Header: f.Header, Nonce: f.Nonce, CT: f.CT, Sig: f.Sig})
 	if err != nil {
-		h.sendError(ctx, conn, f.Cid, "bad-request", "")
+		h.sendError(ctx, conn, f.Cid, "bad-request", "malformed message")
 		return hdr, nil, false
 	}
 	return hdr, msgBytes, true
@@ -451,7 +471,7 @@ func derefOr(p *int64, fallback int64) int64 {
 	return *p
 }
 
-// sendWriteError maps an AuthorizedWrite failure to its frame code.
+// sendWriteError maps a failed write to its frame code.
 func (h *Handler) sendWriteError(ctx context.Context, conn *Conn, cid string, err error) {
 	switch {
 	case errors.Is(err, store.ErrForbidden):
@@ -462,7 +482,7 @@ func (h *Handler) sendWriteError(ctx context.Context, conn *Conn, cid string, er
 		h.sendError(ctx, conn, cid, "bad-request", err.Error())
 	default:
 		slog.Error("list write failed", "error", err)
-		h.sendError(ctx, conn, cid, "bad-request", "")
+		h.sendError(ctx, conn, cid, "rate-limited", detailServerError)
 	}
 }
 

@@ -132,6 +132,8 @@ const watch = (id: string) => docs.get(id)!.readable(id).subscribe(recompute);
 for (const id of docs.keys()) watch(id);
 // `?lost=ideas` (or `trip`, a shared list) asks whether to keep a list the server lost.
 docs.get(params.get('lost') ?? '')?.setLost(true);
+// `?unsynced=ideas` shows a list with changes the server hasn't taken.
+docs.get(params.get('unsynced') ?? '')?.setUnsynced(true);
 
 const inert = async () => undefined;
 

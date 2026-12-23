@@ -127,6 +127,8 @@ class MemorySocket implements Socket {
 }
 
 export class MemoryServer {
+  /** What goes wrong with a write, a list of a `sub`, or (without `list`) a whole `sub`: the `error` frame's fields. */
+  trouble: ((frame: Frame, list?: string) => { code: string; detail?: string } | undefined) | undefined;
   /** What is left of deleted lists: the owner's signed deletion and who the owner is. */
   readonly deletions = new Map<string, { owner: string; sig: string }>();
   readonly groups = new Map<string, Group>();
@@ -377,7 +379,14 @@ export class MemoryServer {
     this.received.push(f);
     const error = (code: string, cid?: unknown) => s.push({ t: 'error', ...(cid === undefined ? {} : { cid }), code });
     if (f.t === 'sub') {
+      const refused = this.trouble?.(f);
+      if (refused !== undefined) return s.push({ t: 'error', cid: f.cid, ...refused });
       for (const { list, since } of f.lists as { list: string; since: number }[]) {
+        const failed = this.trouble?.(f, list);
+        if (failed !== undefined) {
+          s.push({ t: 'error', list, ...failed });
+          continue;
+        }
         const g = this.groups.get(list);
         if (g === undefined || g.deleted || !g.members.has(s.member)) {
           error('forbidden');
@@ -407,6 +416,8 @@ export class MemoryServer {
       const g = this.groups.get(header.list);
       if (g === undefined || g.deleted) return error('forbidden', f.cid);
       if (header.epoch !== g.epoch) return error('stale-epoch', f.cid);
+      const failed = this.trouble?.(f, header.list);
+      if (failed !== undefined) return s.push({ t: 'error', cid: f.cid, ...failed });
       const msg = { header: f.header, nonce: f.nonce, ct: f.ct, sig: f.sig };
       if (f.t === 'snapshot') {
         const head = g.updates.at(-1)?.seq ?? 0;

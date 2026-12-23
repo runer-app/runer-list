@@ -144,6 +144,8 @@ const en = {
   'lists.limitOne': 'You can have one list of your own.',
   'lists.limit': 'You can have up to {n} lists of your own.',
   'list.noRoom': 'Read-only on this device: delete one of your lists to make room for it.',
+  'list.unsynced': 'Some changes here couldn’t be synced. They are only on this device.',
+  'text.limit': 'Text can be up to {n} characters.',
   'lists.empty': 'No lists yet. Name one above.',
   'lists.shared': 'Shared',
   'lists.onlyMe': 'Only me',

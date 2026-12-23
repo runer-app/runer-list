@@ -14,6 +14,7 @@
   import LostList from '../components/LostList.svelte';
   import Notices from '../components/Notices.svelte';
   import DeviceNotice from '../components/DeviceNotice.svelte';
+  import TextLimit from '../components/TextLimit.svelte';
   import TickNote from '../components/TickNote.svelte';
   import WarningBanner from '../components/WarningBanner.svelte';
   import UpdateBanner from '../components/UpdateBanner.svelte';
@@ -274,6 +275,7 @@
     <DeviceNotice {core} changeKey={() => go({ name: 'settings' })} />
     <Notices {core} />
     <TickNote />
+    <TextLimit />
 
     {#if view.name === 'today'}
       <Today {core} open={select} selected={selected?.id} />

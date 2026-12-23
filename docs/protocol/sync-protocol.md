@@ -42,7 +42,7 @@ Every frame is `{ "t": "<type>", … }`. `cid` is a client-chosen id that correl
 
 | `t` | Fields | Meaning |
 |---|---|---|
-| `sub` | `lists: [{list, since}]` | Subscribe; `since` is the highest `seq` the client holds (0 for none). |
+| `sub` | `lists: [{list, since}], [cid]` | Subscribe; `since` is the highest `seq` the client holds (0 for none). |
 | `unsub` | `lists: [{list}]` | Stop live delivery. |
 | `update` | `cid, header, nonce, ct, sig` | Encrypted update ([E2EE §7](./e2ee-protocol.md)). `header` is base64url of the exact signed bytes of `{type: "update", list, epoch, author, log_head}`, canonically encoded. |
 | `snapshot` | `cid, header, nonce, ct, sig` | Encrypted full state. Signed header `{type: "snapshot", list, epoch, covers_seq, author, log_head}`; covers every update with `seq ≤ covers_seq`, which must not exceed the list's head. |
@@ -55,7 +55,7 @@ Every frame is `{ "t": "<type>", … }`. `cid` is a client-chosen id that correl
 | `update` | `list, seq, msg` | Catch-up or live. `msg` is `{header, nonce, ct, sig}` exactly as the author sent them. |
 | `synced` | `list, head, [since_sig]` | Catch-up for this list is complete; `head` is the highest `seq` sent, or the client's `since` if there was nothing. `since_sig` is the `sig` of the list's update stored at the client's `since`, `""` if there is none; left out when `since` is 0. |
 | `ack` | `cid, seq` | The client's update/snapshot was persisted. |
-| `error` | `cid?, code, detail?` | §5. With `cid`, it applies to that frame only. |
+| `error` | `cid?, list?, code, detail?` | §5. With `cid`, it applies to that frame only; with `list`, to that list of a `sub`. |
 | `group` | `group, head_seq` | A list was created, its membership log grew, or it was deleted. Sent live to members and at connect for every list. The client fetches the log over HTTP and re-verifies. |
 | `settings` | `gen` | The account's sealed settings were written and are now at `settings_gen` `gen`. Sent live to every connection of the account, the writer's included; it carries no settings. A client holding an older `gen` fetches them over HTTP (`GET /v1/account`) and opens them as at any other fetch; the frame decides nothing. Older servers don't send it: clients also fetch at every connection. |
 | `bye` | `reason` | The server is closing. `session-revoked` (logout, rekey elsewhere, account deleted, expiry): log in again; a refused login means the device is signed out. `remove` / `leave`: reconnect and refetch lists. |
@@ -82,7 +82,7 @@ It does this at once the first time. If the server still doesn't match, it waits
 
 The check is there to repair, not to trust: a server that lies about `since_sig` causes a repeated catch-up, never lost content. What a device sends back is signed by that device's user, as every update is.
 
-**Outbox.** Every locally produced encrypted update is written to the local cache with its `cid` before sending, and removed on `ack`. On reconnect or after `stale-epoch`, unacknowledged items are resent, re-encrypted under the current epoch if needed. An update larger than a frame is split into several, which merge to the same. One refused as `forbidden` stays in the outbox until the client drops the list, since the server may only have lost it. The editor never blocks on the network.
+**Outbox.** Every locally produced encrypted update is written to the local cache with its `cid` before sending, and removed on `ack`. On reconnect or after `stale-epoch`, unacknowledged items are resent, re-encrypted under the current epoch if needed. An update larger than a frame is split into several, which merge to the same. A refused update is never deleted: one refused as `forbidden` stays in the outbox until the client drops the list, since the server may only have lost it, and one refused as `too-large` or `bad-request` stays there without being sent again. The editor never blocks on the network.
 
 **Live delivery.** After `synced`, each new `update` is pushed in `seq` order to every subscriber except the author.
 
@@ -97,8 +97,11 @@ The check is there to repair, not to trust: a server that lies about `since_sig`
 | `stale-epoch` | `header.epoch` isn't the list's current epoch | Fetch the log, open the new envelope, re-encrypt the outbox, resend |
 | `forbidden` | Not a member of the list (or it was deleted), or `header.author` isn't the session's identity | Unsubscribe; refresh lists |
 | `too-large` | Frame over a limit, or too many subscriptions | Send smaller updates |
-| `rate-limited` | Per-connection or per-account write rate exceeded | Back off 1 s and retry. Keep few writes in flight, so a refusal can't snowball |
-| `bad-request` | Malformed frame, a header not in canonical form, `type` not matching the frame, or `covers_seq` beyond the head. Also sent when catch-up fails; resubscribe | Bug; log and drop |
+| `rate-limited` | Per-connection or per-account write rate exceeded, or too many `sub` frames | Back off 1 s and retry. Keep few writes in flight, so a refusal can't snowball |
+| `rate-limited` with `detail` `server-error` | The server failed: it couldn't store the write (`cid`), or check access to a list or send its catch-up (`list`) | Keep the write, or subscribe the list again, with growing waits (1 s, 2 s, 4 s … capped at 5 minutes). Let other lists carry on |
+| `bad-request` | Malformed frame, a header not in canonical form, `type` not matching the frame, or `covers_seq` beyond the head. Always with a `detail`; older servers send it without one for their own failures | Bug; log it, keep the write and don't send it again. Without a `detail`, treat it as `server-error` |
+
+**A failure of the server is never the client's mistake.** An unexpected error in a write or a `sub` is answered with `rate-limited` and `server-error`, so the client keeps what it sent, and the connection stays open: a write or list that always fails must not cut off the others. Only a session check that fails closes it (§2).
 
 ---
 

@@ -271,6 +271,38 @@ for (const theme of THEMES) {
   }
 }
 
+for (const [engine, name] of ['Chromium', 'WebKit'].entries()) {
+  test(`${name}: a paste over the text limit is refused with a message that fits, and one that fits goes in`, async () => {
+    const page = await open(engine, 320, '?unsynced=inbox');
+    await page.getByRole('button', { name: 'Inbox' }).first().click();
+    await page.getByText('Some changes here couldn’t be synced. They are only on this device.').waitFor();
+    const field = page.getByLabel('New task');
+    await field.click();
+    // The browser's own copy and paste, from a field outside the app.
+    const paste = async (n: number) => {
+      await page.evaluate((length) => {
+        const from = document.createElement('textarea');
+        from.value = 'x'.repeat(length);
+        document.body.append(from);
+        from.select();
+        document.execCommand('copy');
+        from.remove();
+      }, n);
+      await field.focus();
+      await page.keyboard.press('ControlOrMeta+V');
+    };
+    await paste(100_001);
+    await page.getByRole('alert').getByText('Text can be up to 100,000 characters.').waitFor();
+    assert.equal(await field.inputValue(), '');
+    await assertNoSideways(page, 'with the message');
+    const box = (await page.getByRole('alert').boundingBox())!;
+    assert.ok(box.x >= 0 && box.x + box.width <= 320, 'the message fits');
+    await paste(12);
+    assert.equal(await field.inputValue(), 'x'.repeat(12));
+    await page.close();
+  });
+}
+
 test('the block menu opens by the badge of a long paragraph, a typed / under the row, and upwards without room below', async () => {
   const page = await open(0, 390);
   page.setDefaultTimeout(5000);

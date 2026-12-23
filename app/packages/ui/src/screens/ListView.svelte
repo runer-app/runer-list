@@ -144,6 +144,9 @@
 {:else if content.noRoom}
   <p class="update-needed" role="status">{t('list.noRoom')}</p>
 {/if}
+{#if content.unsynced}
+  <p class="update-needed" role="status">{t('list.unsynced')}</p>
+{/if}
 
 {#key id}
   <!-- Read-only while this app is too old for the list or the list waits for room: the document refuses writes anyway. -->

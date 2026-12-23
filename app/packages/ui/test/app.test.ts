@@ -81,6 +81,47 @@ describe('the app', () => {
     expect(screen.getByRole('heading', { name: 'Recipes' })).toBeTruthy();
   });
 
+  test('a change the server refuses: the list says so, also after a restart, and stays editable', async () => {
+    const server = new MemoryServer();
+    const p = createMemoryPlatform({ transport: server.transport() });
+    const { core } = await ClientCore.signUp(p, SERVER, '', OPTS);
+    const id = await core.createList('Recipes');
+    server.trouble = (f) => (f.t === 'update' ? { code: 'too-large', detail: 'update exceeds size limit' } : undefined);
+    core.list(id).addTask('Soup');
+    await waitFor(() => expect(server.received.some((f) => f.t === 'update')).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    await core.stop();
+    render(App, { shell: shellOn(p) });
+
+    await fireEvent.click(within(await screen.findByRole('navigation')).getByRole('button', { name: /Recipes/ }));
+    expect(await screen.findByText('Some changes here couldn’t be synced. They are only on this device.')).toBeTruthy();
+    expect(screen.getByDisplayValue('Soup').closest('[inert]')).toBeNull();
+  });
+
+  test('a paste or drop that makes a text too long is refused with a message; a note counts as a whole', async () => {
+    const p = createMemoryPlatform({ transport: new MemoryServer().transport() });
+    const { core } = await ClientCore.signUp(p, SERVER, '', OPTS);
+    const id = await core.createList('Recipes');
+    core.list(id).addTask('Soup');
+    core.list(id).addNote(`${'x'.repeat(99_000)}\nshort`);
+    await core.stop();
+    render(App, { shell: shellOn(p) });
+    await fireEvent.click(within(await screen.findByRole('navigation')).getByRole('button', { name: /Recipes/ }));
+    const message = 'Text can be up to 100,000 characters.';
+    const data = (n: number) => ({ getData: () => 'y'.repeat(n) });
+    const task = await screen.findByDisplayValue('Soup');
+
+    // `false`: the browser is told not to put the text in.
+    expect(await fireEvent.paste(task, { clipboardData: data(500) })).toBe(true);
+    expect(screen.queryByText(message)).toBeNull();
+    expect(await fireEvent.paste(screen.getByDisplayValue('short'), { clipboardData: data(1000) })).toBe(false);
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(await fireEvent.paste(task, { clipboardData: data(99_997) })).toBe(false);
+    expect(await fireEvent.drop(task, { dataTransfer: data(99_997) })).toBe(false);
+    (task as HTMLTextAreaElement).setSelectionRange(0, 4); // replaces what is selected
+    expect(await fireEvent.paste(task, { clipboardData: data(100_000) })).toBe(true);
+  });
+
   test('a downloaded update offers "Restart to update"; an install that fails says so', async () => {
     const p = createMemoryPlatform({ transport: new MemoryServer().transport() });
     await (await ClientCore.signUp(p, SERVER, '', OPTS)).core.stop();

@@ -40,6 +40,13 @@ export interface Ticked {
  */
 export const DOC_SCHEMA = 1;
 
+/**
+ * The most characters a text field takes, and one edit adds. One insertion can't be split over updates (`split.ts`),
+ * and this many of the widest characters still fit one frame (Sync §6). The UI keeps a whole field within it; here
+ * only what an edit adds is refused, so joining two notes never fails halfway.
+ */
+export const MAX_TEXT = 100_000;
+
 /** Why a list can't be edited here: a newer document format (`doc`) or a log entry a newer app made (`log`). */
 export type UpdateNeeded = 'doc' | 'log';
 
@@ -74,6 +81,7 @@ export class ListDoc {
   private newerLog = false;
   private refusedForRoom = false;
   private lostByServer = false;
+  private stuckHere = false;
   private readonly lockListeners = new Set<() => void>();
   private readonly newId: () => string;
   private readonly today: () => string;
@@ -114,6 +122,17 @@ export class ListDoc {
   /** The server no longer has our list and nothing says we deleted it: read-only until the user keeps or deletes it. */
   get lost(): boolean {
     return this.lostByServer;
+  }
+
+  /** The server refused some changes made here, or has been unable to store them for a while: they are only on this device. */
+  get unsynced(): boolean {
+    return this.stuckHere;
+  }
+
+  setUnsynced(unsynced: boolean): void {
+    if (this.stuckHere === unsynced) return;
+    this.stuckHere = unsynced;
+    for (const fn of [...this.lockListeners]) fn();
   }
 
   setLost(lost: boolean): void {
@@ -195,6 +214,7 @@ export class ListDoc {
       ...(update ? { updateNeeded: update } : {}),
       ...(this.refusedForRoom ? { noRoom: true } : {}),
       ...(this.lostByServer ? { lost: true } : {}),
+      ...(this.stuckHere ? { unsynced: true } : {}),
     };
   }
 
@@ -381,6 +401,7 @@ export class ListDoc {
 
   private create(fields: Record<string, unknown>, index: number | undefined): string {
     if (this.readOnly) return '';
+    for (const k of TEXT_FIELDS) if (typeof fields[k] === 'string') assertFits(fields[k].length);
     const id = this.newId();
     this.doc.transact(() => {
       this.itemMap.set(id, toYMap(fields));
@@ -451,7 +472,10 @@ function textOf(v: unknown): string | undefined {
 function setText(m: Y.Map<unknown>, key: string, value: string): void {
   const t = m.get(key);
   if (t instanceof Y.Text) diffInto(t, value);
-  else m.set(key, new Y.Text(value));
+  else {
+    assertFits(value.length);
+    m.set(key, new Y.Text(value));
+  }
 }
 
 /** Changes `t` to `value` by replacing only the part between the common prefix and suffix. */
@@ -464,6 +488,7 @@ function diffInto(t: Y.Text, value: string): void {
   // Never split a surrogate pair.
   if (start > 0 && isHighSurrogate(old.charCodeAt(start - 1))) start--;
   if (end > 0 && isLowSurrogate(old.charCodeAt(old.length - end))) end--;
+  assertFits(value.length - start - end);
   if (old.length - start - end > 0) t.delete(start, old.length - start - end);
   if (value.length - start - end > 0) t.insert(start, value.slice(start, value.length - end));
 }
@@ -516,6 +541,10 @@ function assertRule(rule: string): Rule {
   const r = parseRule(rule);
   if (r === null) throw new ListError('invalid-repeat', `not a supported repeat rule: ${rule}`);
   return r;
+}
+
+function assertFits(added: number): void {
+  if (added > MAX_TEXT) throw new ListError('too-long', `more than ${MAX_TEXT} characters`);
 }
 
 function assertDate(due: string): void {
