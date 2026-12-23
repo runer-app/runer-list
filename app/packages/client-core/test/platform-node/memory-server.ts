@@ -33,6 +33,7 @@ interface Group {
 type Frame = Record<string, unknown>;
 
 interface MemoryAccount {
+  rekeyNonce?: string;
   authPub: string;
   signPub: string;
   bundle: { identity_bundle: string; bundle_gen: number };
@@ -252,8 +253,12 @@ export class MemoryServer {
       return ok({ settings_gen: gen });
     }
     if (route === 'GET /v1/account/bundle') return ok(me.bundle);
-    if (route === 'POST /v1/account/rekey/challenge') return ok({ nonce: b64(randomBytes(32)) });
+    // One challenge per account, used up by any attempt: a new one ends the old.
+    if (route === 'POST /v1/account/rekey/challenge') return ok({ nonce: (me.rekeyNonce = b64(randomBytes(32))) });
     if (route === 'POST /v1/account/rekey') {
+      const live = me.rekeyNonce !== undefined && me.rekeyNonce === body.nonce;
+      delete me.rekeyNonce;
+      if (!live) return fail(401, 'unauthenticated');
       if (Number(body.bundle_gen) !== me.bundle.bundle_gen) return fail(409, 'conflict');
       // E2EE §9.2: the old key no longer signs in, and every other session ends.
       this.accounts.delete(me.authPub);

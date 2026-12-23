@@ -162,8 +162,29 @@ export class TauriVault implements Vault {
   }
 
   async changeAccountKey(account: AccountHandle) {
-    const r = await this.call<{ authPub: B64; bundle: B64 }>('change_account_key', { account });
-    return { authPub: b(r.authPub), bundle: b(r.bundle), commit: async () => ({ words: await this.call<string[]>('commit_account_key', { account }) }) };
+    const r = await this.call<{ authPub: B64; bundle: B64; bundleGen: number }>('change_account_key', { account });
+    return { authPub: b(r.authPub), bundle: b(r.bundle), bundleGen: r.bundleGen };
+  }
+
+  async pendingAccountKey(account: AccountHandle) {
+    const r = await this.call<{ authPub: B64; bundleGen: number; sentAt: number } | null>('pending_account_key', { account });
+    return r === null ? null : { ...r, authPub: b(r.authPub) };
+  }
+
+  async signPendingLogin(account: AccountHandle, nonce: Uint8Array) {
+    return b(await this.call<B64>('sign_pending_login', { account, nonce: s(nonce) }));
+  }
+
+  accountKeyTaken(account: AccountHandle, bundleGen: number, bundle: Uint8Array) {
+    return this.call<boolean>('account_key_taken', { account, bundleGen, bundle: s(bundle) });
+  }
+
+  async commitAccountKey(account: AccountHandle) {
+    return { words: await this.call<string[]>('commit_account_key', { account }) };
+  }
+
+  async discardAccountKey(account: AccountHandle) {
+    await this.call('discard_account_key', { account });
   }
 
   async applyLog(account: AccountHandle, list: ListId, entries: SignedEntry[]) {

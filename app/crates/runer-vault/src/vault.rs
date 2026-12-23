@@ -253,7 +253,28 @@ struct Account {
 #[allow(clippy::large_enum_variant)] // one per account at most
 enum Pending {
     SignUp,
-    AccountKey { key: AccountKey, auth: SigningKeyPair },
+    AccountKey(NextKey),
+}
+
+/// A new Account Key the server may or may not have taken (E2EE §9.2). It is
+/// in the keychain beside the current one before the request goes out, so
+/// neither a lost answer nor a restart can lose it.
+struct NextKey {
+    key: AccountKey,
+    auth: SigningKeyPair,
+    /// The generation its bundle is sealed at.
+    bundle_gen: u64,
+    /// When it was last handed out to be sent, Unix milliseconds.
+    sent_at: u64,
+}
+
+/// What the client may know about an unsettled change of Account Key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAccountKey {
+    pub auth_pub: Key,
+    pub bundle_gen: u64,
+    /// Unix milliseconds.
+    pub sent_at: u64,
 }
 
 /// An account the vault keeps across restarts.
@@ -288,6 +309,8 @@ pub struct SignUp {
 pub struct Rekeyed {
     pub auth_pub: Key,
     pub bundle: Vec<u8>,
+    /// The generation `bundle` is sealed at: one above the server's current one.
+    pub bundle_gen: u64,
 }
 
 /// An install's random id for one account (E2EE §3.4). Per account, so two
@@ -365,6 +388,14 @@ fn record_name(account: &str) -> String {
 }
 fn account_key_name(account: &str) -> String {
     format!("account/{account}")
+}
+/// The keychain name of a new Account Key that isn't settled.
+fn next_key_name(account: &str) -> String {
+    format!("account-next/{account}")
+}
+/// The store's record of it: `uint64be(bundle_gen) ‖ uint64be(sent_at)`, sealed.
+fn next_name(account: &str) -> String {
+    format!("next/{account}")
 }
 fn log_prefix(account: &str) -> String {
     format!("log/{account}/")
@@ -497,15 +528,57 @@ impl Vault {
     fn load_account(&mut self, name: &str, sealed: &[u8], handle: &str) -> Result<Option<Account>, VaultError> {
         let Ok(p) = aes_gcm_open_box(&self.cache_key, sealed, name.as_bytes()) else { return Ok(None) };
         let Some(d) = decode_record(&p) else { return Ok(None) };
-        let Some(key) = self.keychain.get(&account_key_name(handle)).map_err(storage)? else { return Ok(None) };
+        let main = self.keychain.get(&account_key_name(handle)).map_err(storage)?;
+        let next = self.load_next_key(handle, d.bundle_gen)?;
+        let (key, next) = match (main, next) {
+            // A commit stopped halfway: the new key had replaced the old one, or had only removed it.
+            (Some(main), Some(next)) if main[..] == next.key[..] => {
+                self.forget_next_key(handle)?;
+                (main, None)
+            }
+            (None, Some(next)) => {
+                self.keychain.set(&account_key_name(handle), &next.key[..]).map_err(storage)?;
+                self.forget_next_key(handle)?;
+                (Zeroizing::new(next.key.to_vec()), None)
+            }
+            (Some(main), next) => (main, next),
+            (None, None) => return Ok(None),
+        };
         let Ok(key) = <[u8; 16]>::try_from(&key[..]) else { return Ok(None) };
         let mut acct = Account::new(&d.server, Zeroizing::new(key))?;
+        acct.pending = next.map(Pending::AccountKey);
         acct.bundle_gen = d.bundle_gen;
         acct.inbox = d.inbox;
         acct.saved = true;
         acct.device_id = d.device_id;
         acct.identity = Some(d.identity);
         Ok(Some(acct))
+    }
+
+    /// The unsettled new Account Key, if there is one. The keychain decides:
+    /// a power cut can take the store's record of it, and the key must not go
+    /// with it. Then it is the generation after `bundle_gen`, sent long ago.
+    fn load_next_key(&self, handle: &str, bundle_gen: u64) -> Result<Option<NextKey>, VaultError> {
+        let key = self.keychain.get(&next_key_name(handle)).map_err(storage)?;
+        let Some(key) = key.and_then(|k| <[u8; 16]>::try_from(&k[..]).ok()).map(Zeroizing::new) else {
+            return Ok(None);
+        };
+        let name = next_name(handle);
+        let record = self.store.get(&name).map_err(storage)?;
+        let record = record
+            .and_then(|sealed| aes_gcm_open_box(&self.cache_key, &sealed, name.as_bytes()).ok())
+            .filter(|p| p.len() == 16);
+        let (bundle_gen, sent_at) = record.map_or((bundle_gen + 1, 0), |r| {
+            let u64_at = |i: usize| u64::from_be_bytes(r[i..i + 8].try_into().expect("8 bytes"));
+            (u64_at(0), u64_at(8))
+        });
+        let auth = derive_auth_key(&key[..]).expect("16 bytes");
+        Ok(Some(NextKey { key, auth, bundle_gen, sent_at }))
+    }
+
+    fn forget_next_key(&mut self, handle: &str) -> Result<(), VaultError> {
+        self.keychain.delete(&next_key_name(handle)).map_err(storage)?;
+        self.store.delete(&next_name(handle)).map_err(storage)
     }
 
     fn replay_logs(&mut self, handle: &str) -> Result<(), VaultError> {
@@ -558,6 +631,7 @@ impl Vault {
                 self.store.delete(&name).map_err(storage)?;
             }
         }
+        self.forget_next_key(handle)?;
         self.store.delete(&record_name(handle)).map_err(storage)?;
         self.keychain.delete(&account_key_name(handle)).map_err(storage)
     }
@@ -668,8 +742,13 @@ impl Vault {
         Ok(self.account(account)?.device_id)
     }
 
+    /// Refused while a change of Account Key is unsettled: the old words may no longer work.
     pub fn show_words(&self, account: &str) -> Result<Vec<String>, VaultError> {
-        words(&self.account(account)?.key)
+        let acct = self.account(account)?;
+        if matches!(acct.pending, Some(Pending::AccountKey(_))) {
+            return Err(VaultError::InvalidState("an account key change is pending".into()));
+        }
+        words(&acct.key)
     }
 
     /// The account's settings as the server keeps them (`settings_sealed`):
@@ -744,41 +823,111 @@ impl Vault {
     }
 
     /// E2EE §9.2: a new Account Key, and the same identity sealed under it
-    /// at the next `bundle_gen`. The old key stays until `commit_account_key`.
+    /// at the next `bundle_gen`. Saved beside the old key, which stays until
+    /// `commit_account_key`. While one is pending the same key is handed out
+    /// again: a fresh one would overwrite a key the server may have taken.
     pub fn change_account_key(&mut self, account: &str) -> Result<Rekeyed, VaultError> {
-        let acct = self.account_mut(account)?;
-        let key = generate_account_key();
-        let auth = derive_auth_key(&key[..]).expect("a fresh key is valid");
-        let bundle = seal(&key, &auth, acct.identity()?, acct.bundle_gen + 1);
-        let out = Rekeyed { auth_pub: auth.public_key(), bundle };
-        acct.pending = Some(Pending::AccountKey { key, auth });
+        let acct = self.accounts.get(account).ok_or(VaultError::UnknownAccount)?;
+        let identity = acct.identity()?;
+        let (key, bundle_gen, fresh) = match &acct.pending {
+            Some(Pending::AccountKey(n)) => (n.key.clone(), n.bundle_gen, false),
+            _ => (generate_account_key(), acct.bundle_gen + 1, true),
+        };
+        let auth = derive_auth_key(&key[..]).expect("an Account Key is 16 bytes");
+        let bundle = seal(&key, &auth, identity, bundle_gen);
+        let sent_at = now_ms();
+        if acct.saved {
+            let name = next_name(account);
+            let times = [bundle_gen.to_be_bytes(), sent_at.to_be_bytes()].concat();
+            let sealed = aes_gcm_seal_box(&self.cache_key, &times, name.as_bytes(), None).expect("valid sizes");
+            self.store.put(&name, &sealed).map_err(storage)?;
+            if fresh {
+                self.keychain.set(&next_key_name(account), &key[..]).map_err(storage)?;
+            }
+        }
+        let out = Rekeyed { auth_pub: auth.public_key(), bundle, bundle_gen };
+        self.account_mut(account)?.pending = Some(Pending::AccountKey(NextKey { key, auth, bundle_gen, sent_at }));
         Ok(out)
+    }
+
+    fn next_key(&self, account: &str) -> Result<&NextKey, VaultError> {
+        match &self.account(account)?.pending {
+            Some(Pending::AccountKey(n)) => Ok(n),
+            _ => Err(VaultError::InvalidState("no account key change pending".into())),
+        }
+    }
+
+    /// The change of Account Key that isn't settled, if there is one.
+    pub fn pending_account_key(&self, account: &str) -> Result<Option<PendingAccountKey>, VaultError> {
+        Ok(match &self.account(account)?.pending {
+            Some(Pending::AccountKey(n)) => {
+                Some(PendingAccountKey { auth_pub: n.auth.public_key(), bundle_gen: n.bundle_gen, sent_at: n.sent_at })
+            }
+            _ => None,
+        })
+    }
+
+    /// Signs a login with the pending key: the way back in when the server took it and the session has ended.
+    pub fn sign_pending_login(&self, account: &str, nonce: &[u8]) -> Result<Vec<u8>, VaultError> {
+        let next = self.next_key(account)?;
+        if nonce.len() != 32 {
+            return Err(VaultError::InvalidArgument("a server nonce is 32 bytes".into()));
+        }
+        let msg = ServerMessage::Login
+            .bytes(&self.account(account)?.server, nonce)
+            .map_err(|e| VaultError::InvalidArgument(e.to_string()))?;
+        Ok(next.auth.sign(&msg).to_vec())
+    }
+
+    /// Whether the bundle the server serves shows it took the pending key: it
+    /// is at that key's generation and opens with it, to our identity.
+    pub fn account_key_taken(&self, account: &str, bundle_gen: u64, bundle: &[u8]) -> Result<bool, VaultError> {
+        let next = self.next_key(account)?;
+        let wrap = derive_wrap_key(&next.key[..]).expect("an Account Key is 16 bytes");
+        let ours = public_id(self.account(account)?.identity()?);
+        Ok(bundle_gen == next.bundle_gen
+            && open_identity_bundle(&wrap[..], &next.auth.public_key(), bundle_gen, bundle)
+                .is_ok_and(|id| public_id(&id) == ours))
+    }
+
+    /// Forgets the pending key, once the server can no longer take it. The old key stays.
+    pub fn discard_account_key(&mut self, account: &str) -> Result<(), VaultError> {
+        self.next_key(account)?;
+        self.forget_next_key(account)?;
+        self.account_mut(account)?.pending = None;
+        Ok(())
     }
 
     /// After the server accepted the rekey: saves the new key and returns
     /// the new words to show once.
     pub fn commit_account_key(&mut self, account: &str) -> Result<Vec<String>, VaultError> {
         let acct = self.accounts.get(account).ok_or(VaultError::UnknownAccount)?;
-        let Some(Pending::AccountKey { key, .. }) = &acct.pending else {
+        let Some(Pending::AccountKey(next)) = &acct.pending else {
             return Err(VaultError::InvalidState("no account key change pending".into()));
         };
-        if acct.saved {
+        let saved = acct.saved;
+        if saved {
             let r = Record {
                 server: &acct.server,
-                key,
+                key: &next.key,
                 identity: acct.identity()?,
-                bundle_gen: acct.bundle_gen + 1,
+                bundle_gen: next.bundle_gen,
                 inbox: acct.inbox.as_deref(),
                 device_id: &acct.device_id,
             };
             persist(&mut *self.store, &mut *self.keychain, &self.cache_key, account, &r)?;
         }
         let acct = self.account_mut(account)?;
-        let Some(Pending::AccountKey { key, auth }) = acct.pending.take() else { unreachable!("checked above") };
-        acct.key = key;
-        acct.auth = auth;
-        acct.bundle_gen += 1;
-        words(&acct.key)
+        let Some(Pending::AccountKey(next)) = acct.pending.take() else { unreachable!("checked above") };
+        acct.key = next.key;
+        acct.auth = next.auth;
+        acct.bundle_gen = next.bundle_gen;
+        let out = words(&acct.key);
+        if saved {
+            // The new key is safe in its place; a copy left behind is cleared at the next start.
+            let _ = self.forget_next_key(account);
+        }
+        out
     }
 
     /// Accepts `list` as the account's Inbox (as the server names it at

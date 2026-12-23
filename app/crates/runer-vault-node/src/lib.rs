@@ -50,6 +50,15 @@ pub struct SignUp {
 pub struct Rekeyed {
     pub auth_pub: Uint8Array,
     pub bundle: Uint8Array,
+    pub bundle_gen: i64,
+}
+
+#[napi(object)]
+pub struct PendingAccountKey {
+    pub auth_pub: Uint8Array,
+    pub bundle_gen: i64,
+    /// Unix milliseconds.
+    pub sent_at: i64,
 }
 
 #[napi(object)]
@@ -364,7 +373,31 @@ impl Vault {
     #[napi]
     pub fn change_account_key(&mut self, account: String) -> Result<Rekeyed> {
         let r = self.inner.change_account_key(&account).map_err(err)?;
-        Ok(Rekeyed { auth_pub: bytes(&r.auth_pub), bundle: bytes(&r.bundle) })
+        Ok(Rekeyed { auth_pub: bytes(&r.auth_pub), bundle: bytes(&r.bundle), bundle_gen: r.bundle_gen as i64 })
+    }
+
+    #[napi]
+    pub fn pending_account_key(&self, account: String) -> Result<Option<PendingAccountKey>> {
+        Ok(self.inner.pending_account_key(&account).map_err(err)?.map(|p| PendingAccountKey {
+            auth_pub: bytes(&p.auth_pub),
+            bundle_gen: p.bundle_gen as i64,
+            sent_at: p.sent_at as i64,
+        }))
+    }
+
+    #[napi]
+    pub fn sign_pending_login(&self, account: String, nonce: Uint8Array) -> Result<Uint8Array> {
+        self.inner.sign_pending_login(&account, &nonce).map(|b| bytes(&b)).map_err(err)
+    }
+
+    #[napi]
+    pub fn account_key_taken(&self, account: String, bundle_gen: i64, bundle: Uint8Array) -> Result<bool> {
+        self.inner.account_key_taken(&account, uint(bundle_gen, "bundle_gen")?, &bundle).map_err(err)
+    }
+
+    #[napi]
+    pub fn discard_account_key(&mut self, account: String) -> Result<()> {
+        self.inner.discard_account_key(&account).map_err(err)
     }
 
     #[napi]

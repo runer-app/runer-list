@@ -635,6 +635,7 @@ export class Sync {
     this.state.set('online');
     // A connection is when settings catch up, both ways: a `settings` frame only says so while connected, and an older server sends none.
     void this.account.syncSettings().catch(() => undefined);
+    void this.account.settleKey().catch(() => undefined);
     void this.run(async () => {
       this.subscribe([...this.replicas.values()].filter((r) => r.loaded));
       this.writes.now();

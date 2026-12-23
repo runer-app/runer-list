@@ -15,6 +15,7 @@
   import Notices from '../components/Notices.svelte';
   import DeviceNotice from '../components/DeviceNotice.svelte';
   import TextLimit from '../components/TextLimit.svelte';
+  import NewKey from '../components/NewKey.svelte';
   import TickNote from '../components/TickNote.svelte';
   import WarningBanner from '../components/WarningBanner.svelte';
   import UpdateBanner from '../components/UpdateBanner.svelte';
@@ -74,6 +75,7 @@
 
   const stores = $derived({ lists: fromStore(core.lists), today: fromStore(core.today), connection: fromStore(core.connection), warnings: fromStore(core.warnings) });
   const settings = $derived(fromStore(core.settings));
+  const keyChange = $derived(fromStore(core.keyChange));
   // The theme follows the account; the one this device had before goes to an account that has none.
   $effect(() => {
     const theme = storedTheme();
@@ -173,6 +175,9 @@
   });
 </script>
 
+{#if keyChange.current !== null && typeof keyChange.current === 'object' && connection !== 'signed-out'}
+  <NewKey words={keyChange.current.words} saved={() => void core.keyChangeSeen().catch(() => undefined)} />
+{/if}
 {#if connection === 'update-app' || connection === 'update-server'}
   <UpdateNeeded kind={connection === 'update-app' ? 'app' : 'server'} {update} />
 {:else if connection === 'signed-out'}

@@ -95,7 +95,7 @@ Sessions expire after 30 days idle and 180 days absolute; the client silently re
 
 ## 3.5 What the device keeps
 
-- In the **OS keychain**: the Account Key and a random 256-bit device cache key.
+- In the **OS keychain**: the Account Key, a new one while a change is unsettled (§9.2), and a random 256-bit device cache key.
 - In the app's local database, encrypted under the device cache key: identity keys, list keys, each account's device id (§3.4), and the **encrypted** server messages (with their `seq`), never plaintext.
 - Never the session cookie: it lives in memory, so every start logs in again.
 
@@ -427,6 +427,14 @@ A server can withhold the signature, which costs the user a question. It can't m
 ## 9.2 Change account key
 
 On a logged-in device: generate a new Account Key, re-encrypt the Identity Bundle under the new wrap key, `POST /account/rekey` signed with the old auth key. The server swaps atomically and deletes all other sessions. The identity is unchanged.
+
+The answer can be lost after the server has swapped. So the client saves the new key in the OS keychain, beside the old one, **before** the request, and until the change is settled it doesn't show the old words:
+
+- **Taken.** `GET /account/bundle` returns the next `bundle_gen`, and the bundle opens with the new key to the same identity. The new key replaces the old one and the user is shown the new words. The server's word alone never switches keys. If the session has ended and the old key is refused, the client logs in with the new key first; only when both are refused is the device signed out.
+- **Not taken.** The bundle is still the old one. The request may be on its way, so the new key is kept for two minutes (a rekey challenge lives 60 seconds). The client then asks for a fresh challenge, which ends the earlier one, looks at the bundle a last time, and only then removes the new key.
+- **Tried again** while unsettled, the client sends the same new key, never a fresh one in its place.
+
+The client checks once after an unclear answer and once per connection. While a check leaves it unsettled, or fails, one timer checks again after the two minutes; that check sets no other.
 
 ## 9.3 No identity reset
 

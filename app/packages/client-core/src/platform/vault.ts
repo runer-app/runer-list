@@ -183,7 +183,7 @@ export interface Vault {
   storedAccounts(): Promise<StoredAccount[]>;
   /** Forgets the account on this device: keychain, the vault's store, memory. */
   signOut(account: AccountHandle): Promise<void>;
-  /** Settings → show account key. The one path that hands key material to the UI. */
+  /** Settings → show account key. The one path that hands key material to the UI. Refused while a change of account key is pending: the old words may be dead. */
   showWords(account: AccountHandle): Promise<string[]>;
   /** The random id this install sends at every login for the account, so the server tells a restart from a new device (E2EE §3.4). Not a credential. */
   deviceId(account: AccountHandle): Promise<Uint8Array>;
@@ -200,8 +200,21 @@ export interface Vault {
   signServerMessage(account: AccountHandle, kind: ServerMessageKind, nonce: Uint8Array): Promise<Uint8Array>;
   /** Opens the Identity Bundle the server returned. A lower `bundle_gen` than seen is ignored, with a `bundle-rollback` warning. */
   loadIdentity(account: AccountHandle, bundleGen: number, bundle: Uint8Array): Promise<{ identity: PublicIdentity; warnings: VaultWarning[] }>;
-  /** E2EE §9.2: a new Account Key; the same identity sealed under it at the next `bundle_gen`. Commit after the server accepts. */
-  changeAccountKey(account: AccountHandle): Promise<{ authPub: Uint8Array; bundle: Uint8Array; commit(): Promise<{ words: string[] }> }>;
+  /**
+   * E2EE §9.2: a new Account Key, saved beside the current one; the same identity sealed under it at `bundleGen`, the
+   * next one. While one is pending, the same key again: never a fresh one in its place.
+   */
+  changeAccountKey(account: AccountHandle): Promise<{ authPub: Uint8Array; bundle: Uint8Array; bundleGen: number }>;
+  /** The change that isn't settled, if there is one; `sentAt` is Unix ms. It survives a restart. */
+  pendingAccountKey(account: AccountHandle): Promise<{ authPub: Uint8Array; bundleGen: number; sentAt: number } | null>;
+  /** Signs a login with the pending key. */
+  signPendingLogin(account: AccountHandle, nonce: Uint8Array): Promise<Uint8Array>;
+  /** Whether this bundle shows the server took the pending key: at its generation, and it opens with it to our identity. */
+  accountKeyTaken(account: AccountHandle, bundleGen: number, bundle: Uint8Array): Promise<boolean>;
+  /** The server took the pending key: it replaces the old one. Returns the new words. */
+  commitAccountKey(account: AccountHandle): Promise<{ words: string[] }>;
+  /** The server can no longer take the pending key: forget it; the old one stays. */
+  discardAccountKey(account: AccountHandle): Promise<void>;
 
   // --- Lists and logs (E2EE §4, §5, §8)
 

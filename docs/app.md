@@ -125,6 +125,8 @@ class ClientCore {
   me: string;                                     // our identity_sign_pub
   signOut(): Promise<void>;
   changeAccountKey(): Promise<{ accountKeyWords: string[] }>;
+  keyChange: Readable<KeyChange | null>;          // unconfirmed, kept (not replaced), or the new words until keyChangeSeen()
+  keyChangeSeen(): Promise<void>;
   showAccountKey(): Promise<string[]>;
 
   lists: Readable<ListSummary[]>;
@@ -445,7 +447,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 
 | Data | Where |
 |---|---|
-| Account Keys (`account/<handle>`), device cache key (`cache-key`) | OS keychain, read only by the vault |
+| Account Keys (`account/<handle>`), a new one while its change is unsettled (`account-next/<handle>`, E2EE §9.2), device cache key (`cache-key`) | OS keychain, read only by the vault |
 | Identity secrets (the Ed25519 and X-Wing seeds), bundle_gen, server, device id (`acct/<handle>`, format version 3; versions 1 and 2 held an X25519 key and aren't read: the account is gone from the device); verified log entries (`log/<handle>/<list>/<seq>`) | Vault store, sealed under the cache key |
 | Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`) and the `sig` at it (`cursor-sig`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
 | Device settings: a dismissed reminder hint, and the privacy settings of an app from before until the account has them (table `settings`, key `<handle>`) | `LocalStore`, plain JSON; never synced |

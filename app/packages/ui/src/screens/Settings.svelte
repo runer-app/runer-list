@@ -38,7 +38,12 @@
 
   const settings = $derived(fromStore(core.settings));
   const clockChoice = $derived(settings.current.clock ?? (deviceHour12() ? '12h' : '24h'));
-  let words = $state<{ list: string[]; fresh: boolean } | null>(null);
+  let words = $state<string[] | null>(null);
+  const keyChange = $derived(fromStore(core.keyChange));
+  // Words on screen are hidden the moment they may be the old ones.
+  $effect(() => {
+    if (keyChange.current !== null) words = null;
+  });
   // Read again on every return to the foreground, so a change made in the OS's settings shows here.
   const notifications = $derived(fromStore(core.notifications));
   const permission = $derived(notifications.current ?? null);
@@ -96,6 +101,14 @@
     }
   }
 
+  let trying = $state(false);
+  async function tryAgain() {
+    trying = true;
+    // Still unconfirmed afterwards: the text above the button already says so.
+    await core.changeAccountKey().catch(() => undefined);
+    trying = false;
+  }
+
   // Redraws the switches and choices after a failed save, so they show what is kept and not what was pressed.
   let unsaved = $state(0);
 
@@ -133,16 +146,27 @@
 <section>
   {@render about(t('settings.account'), t('settings.accountLead'))}
   <div class="stack">
-    {#if words === null}
+    {#if keyChange.current === 'kept'}
+      <div class="key">
+        <span class="muted address" role="status">{t('settings.keyKept')}</span>
+        <button class="small" onclick={() => void core.keyChangeSeen().catch(() => undefined)}>{t('notice.dismiss')}</button>
+      </div>
+    {/if}
+    {#if keyChange.current === 'unconfirmed'}
+      <div class="key">
+        <span class="address" role="status">{t('settings.keyUnconfirmed')}</span>
+        <button class="small" disabled={trying} onclick={() => void tryAgain()}>{t('settings.keyTryAgain')}</button>
+      </div>
+    {:else if words === null}
       <div class="key">
         <span class="mono muted">{t('settings.keyHidden')}</span>
-        <button class="small" onclick={() => void core.showAccountKey().then((list) => (words = { list, fresh: false }))}>{t('settings.showKey')}</button>
+        <button class="small" onclick={() => void core.showAccountKey().then((list) => (words = list)).catch(() => undefined)}>{t('settings.showKey')}</button>
       </div>
     {:else}
-      {#if words.fresh}<p class="notice">{t('settings.newKey')}</p>{/if}
-      <KeyWords words={words.list} />
-      <div><button class="small" onclick={() => (words = null)}>{words.fresh ? t('create.wordsDone') : t('settings.hideKey')}</button></div>
+      <KeyWords {words} />
+      <div><button class="small" onclick={() => (words = null)}>{t('settings.hideKey')}</button></div>
     {/if}
+    {#if keyChange.current !== 'unconfirmed'}
     <div class="muted note">
       {t('settings.keyNote')}
       <Confirm
@@ -151,12 +175,15 @@
         warning={t('settings.changeKeyWarning')}
         confirmLabel={t('settings.changeKeyConfirm')}
         run={() =>
+          // The new words come up over the app (NewKey); a change that isn't confirmed is told above, not as a failure.
           guard(async () => {
-            const { accountKeyWords } = await core.changeAccountKey();
-            words = { list: accountKeyWords, fresh: true };
+            await core.changeAccountKey().catch((e: unknown) => {
+              if (keyChange.current !== 'unconfirmed') throw e;
+            });
           })}
       />
     </div>
+    {/if}
   </div>
 </section>
 
@@ -321,7 +348,7 @@
       <Confirm
         look="outline"
         label={t('settings.signOut')}
-        warning={t('settings.signOutWarning')}
+        warning={t(keyChange.current === 'unconfirmed' ? 'settings.signOutUnconfirmed' : 'settings.signOutWarning')}
         confirmLabel={t('settings.signOutConfirm')}
         run={async () => {
           await core.signOut();
@@ -440,9 +467,6 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
-  }
-  .notice {
-    font-size: 14px;
   }
   .error {
     margin-top: 12px;

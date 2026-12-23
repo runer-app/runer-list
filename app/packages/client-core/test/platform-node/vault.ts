@@ -59,7 +59,11 @@ interface NativeVault {
   openAccountSettings(account: string, sealed: Uint8Array): string;
   signServerMessage(account: string, kind: string, nonce: Uint8Array): Uint8Array;
   loadIdentity(account: string, bundleGen: number, bundle: Uint8Array): { identity: PublicIdentity; warnings: string[] };
-  changeAccountKey(account: string): { authPub: Uint8Array; bundle: Uint8Array };
+  changeAccountKey(account: string): { authPub: Uint8Array; bundle: Uint8Array; bundleGen: number };
+  pendingAccountKey(account: string): { authPub: Uint8Array; bundleGen: number; sentAt: number } | null;
+  signPendingLogin(account: string, nonce: Uint8Array): Uint8Array;
+  accountKeyTaken(account: string, bundleGen: number, bundle: Uint8Array): boolean;
+  discardAccountKey(account: string): void;
   commitAccountKey(account: string): string[];
   applyLog(
     account: string,
@@ -225,8 +229,27 @@ export class NodeVault implements Vault {
   }
 
   async changeAccountKey(account: AccountHandle) {
-    const r = call(() => this.native.changeAccountKey(account));
-    return { ...r, commit: async () => ({ words: call(() => this.native.commitAccountKey(account)) }) };
+    return call(() => this.native.changeAccountKey(account));
+  }
+
+  async pendingAccountKey(account: AccountHandle) {
+    return call(() => this.native.pendingAccountKey(account));
+  }
+
+  async signPendingLogin(account: AccountHandle, nonce: Uint8Array) {
+    return call(() => this.native.signPendingLogin(account, nonce));
+  }
+
+  async accountKeyTaken(account: AccountHandle, bundleGen: number, bundle: Uint8Array) {
+    return call(() => this.native.accountKeyTaken(account, bundleGen, bundle));
+  }
+
+  async commitAccountKey(account: AccountHandle) {
+    return { words: call(() => this.native.commitAccountKey(account)) };
+  }
+
+  async discardAccountKey(account: AccountHandle) {
+    call(() => this.native.discardAccountKey(account));
   }
 
   async applyLog(account: AccountHandle, list: ListId, entries: SignedEntry[]) {

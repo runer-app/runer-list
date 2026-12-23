@@ -1529,6 +1529,56 @@ describe('settings', () => {
     expect(await screen.findByText(/^Allowed in your system/)).toBeTruthy();
   });
 
+  test('replace key: an unconfirmed one says so and hides the words, and once found the new ones stay up until saved', async () => {
+    server = new MemoryServer();
+    const inner = server.transport();
+    let cut = false;
+    const { core, accountKeyWords: old } = await ClientCore.signUp(
+      createMemoryPlatform({
+        transport: {
+          openSocket: (path) => inner.openSocket(path),
+          async request(method, path, body) {
+            if (cut) throw new Error('offline');
+            const r = await inner.request(method, path, body);
+            if (path !== '/v1/account/rekey') return r;
+            cut = true;
+            throw new Error('connection lost');
+          },
+        },
+      }),
+      SERVER,
+      '',
+      OPTS,
+    );
+    cores.push(core);
+    await signedIn(core);
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByRole('list', { name: 'Your account key' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Replace key…' }));
+    await fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace key' }));
+
+    expect(await screen.findByText(/^Your new account key isn’t confirmed yet\./)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Your account key' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    const leaving = within(screen.getByRole('alertdialog', { name: 'Sign out' }));
+    expect(leaving.getByText(/you may never get back into your account/)).toBeTruthy();
+    await fireEvent.click(leaving.getByRole('button', { name: 'Cancel' }));
+
+    cut = false;
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Your account key' }));
+    const shown = dialog.getAllByRole('listitem').map((li) => li.textContent!.replace(/^\d+\s*/, '').trim());
+    expect(shown).toEqual(await core.showAccountKey());
+    expect(shown).not.toEqual(old);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog', { name: 'Your account key' })).not.toBeNull();
+    await fireEvent.click(dialog.getByRole('button', { name: 'I’ve written them down' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByRole('button', { name: 'Reveal' })).toBeTruthy();
+  });
+
   test('a device signed out from another one says so, and stays that way', async () => {
     server = new MemoryServer();
     const core = await person();

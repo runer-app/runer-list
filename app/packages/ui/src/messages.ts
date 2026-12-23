@@ -336,6 +336,11 @@ const en = {
   'settings.changeKey': 'Replace key…',
   'settings.changeKeyWarning': 'You’ll get 12 new words, and the old ones stop working. Every other device is signed out and needs the new words.',
   'settings.changeKeyConfirm': 'Replace key',
+  'settings.keyUnconfirmed':
+    'Your new account key isn’t confirmed yet. Your old words may have stopped working. Stay signed in on this device: {product} checks again when it connects, and then shows you which words to keep.',
+  'settings.keyTryAgain': 'Try again',
+  'settings.keyKept': 'Your account key wasn’t replaced. Your old words still work.',
+  'settings.signOutUnconfirmed': 'Your new account key isn’t confirmed yet. If you sign out now, you may never get back into your account.',
   'settings.newKey': 'Your new account key. Write it down; the old one no longer works.',
   'settings.reminders': 'Reminders',
   'settings.remindersLead': 'Set on each device once it has synced.',

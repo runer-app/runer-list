@@ -19,6 +19,7 @@ import {
   type ListHandle,
   type ListSummary,
   type PublicIdentity,
+  type KeyChange,
 } from '@runer/client-core';
 import { mount } from 'svelte';
 import { App, startAppearance, type Shell } from '../src/index.js';
@@ -217,6 +218,11 @@ const core = {
   safetyCode: async () => ['12345', '67890', '13579', '24680', '11223', '44556'],
   invites: { open: async () => ({ name: 'Weekend trip', owner: anna, ownerName: params.get('member') ?? 'Anna', join: async () => 'trip' }) },
   showAccountKey: async () => 'abandon ability able about above absent absorb abstract absurd abuse access accident'.split(' '),
+  // `?key` shows the new words after a change of account key, `?key=unconfirmed` one that isn't settled, for the layout test.
+  keyChange: new Writable<KeyChange | null>(
+    params.get('key') === 'unconfirmed' ? 'unconfirmed' : params.has('key') ? { words: 'abandon ability able about above absent absorb abstract absurd abuse access accident'.split(' ') } : null,
+  ),
+  keyChangeSeen: async () => core.keyChange.set(null),
   changeAccountKey: async () => ({ accountKeyWords: [] }),
   signOut: inert,
   stop: inert,

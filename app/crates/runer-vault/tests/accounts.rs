@@ -68,7 +68,9 @@ fn change_account_key_keeps_the_identity_and_the_old_key_until_commit() {
     let r = v.change_account_key(&s.account).unwrap();
     let rekey = v.sign_server_message(&s.account, ServerMessage::Rekey, &NONCE).unwrap();
     assert!(verifies(&s.auth_pub, ServerMessage::Rekey, &rekey), "the rekey is signed with the old key");
-    assert_eq!(v.show_words(&s.account).unwrap(), old_words);
+    assert!(matches!(v.show_words(&s.account), Err(VaultError::InvalidState(_))), "the old words may be dead");
+    let next = v.sign_pending_login(&s.account, &NONCE).unwrap();
+    assert!(verifies(&r.auth_pub, ServerMessage::Login, &next));
 
     let words = v.commit_account_key(&s.account).unwrap();
     assert_ne!(words, old_words);
@@ -78,6 +80,35 @@ fn change_account_key_keeps_the_identity_and_the_old_key_until_commit() {
 
     let (mut d2, acct2) = second_device(&words, 2, &r.bundle);
     assert_eq!(d2.load_identity(&acct2, 2, &r.bundle).unwrap().0, s.identity);
+}
+
+#[test]
+fn a_pending_key_is_handed_out_again_and_only_its_own_bundle_proves_it_was_taken() {
+    let mut v = Vault::new();
+    let s = v.start_sign_up(SERVER);
+    let old_words = v.confirm_sign_up(&s.account).unwrap();
+    let first = v.change_account_key(&s.account).unwrap();
+    let again = v.change_account_key(&s.account).unwrap();
+    assert_eq!((again.auth_pub, again.bundle_gen), (first.auth_pub, 2), "never a fresh key in its place");
+
+    // Either request may be the one the server took.
+    for b in [&first.bundle, &again.bundle] {
+        assert!(v.account_key_taken(&s.account, 2, b).unwrap());
+    }
+    assert!(!v.account_key_taken(&s.account, 1, &s.bundle).unwrap(), "the old bundle");
+    assert!(!v.account_key_taken(&s.account, 3, &first.bundle).unwrap(), "another generation");
+    assert!(!v.account_key_taken(&s.account, 2, b"garbage").unwrap());
+    let mut other = Vault::new();
+    let o = other.start_sign_up(SERVER);
+    other.confirm_sign_up(&o.account).unwrap();
+    let theirs = other.change_account_key(&o.account).unwrap();
+    assert!(!v.account_key_taken(&s.account, 2, &theirs.bundle).unwrap(), "someone else's");
+
+    v.discard_account_key(&s.account).unwrap();
+    assert_eq!(v.show_words(&s.account).unwrap(), old_words);
+    assert_eq!(v.pending_account_key(&s.account), Ok(None));
+    assert!(matches!(v.discard_account_key(&s.account), Err(VaultError::InvalidState(_))));
+    assert!(matches!(v.sign_pending_login(&s.account, &NONCE), Err(VaultError::InvalidState(_))));
 }
 
 #[test]

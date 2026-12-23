@@ -1,6 +1,7 @@
 import { Account, ApiError, fromBase64url } from '@runer/client-core';
-import { describe, expect, test } from 'vitest';
-import { device, restart, server } from './device.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createMemoryPlatform } from '../packages/client-core/test/platform-node/memory.js';
+import { device, restart, server, transport } from './device.js';
 
 const signUp = () => Account.signUp(device(), server.url);
 
@@ -128,6 +129,89 @@ describe('accounts (E2EE §3, §9)', () => {
 
     const c = await signIn(words);
     expect(c.identity).toEqual(a.identity);
+  });
+
+  describe('a change of account key whose answer is lost', () => {
+    afterEach(() => void vi.restoreAllMocks());
+    const REKEY = '/v1/account/rekey';
+    /** An account whose rekey the server takes (`sent`) or never sees, with every request after it lost while `cut`. */
+    async function interrupted(sent: boolean) {
+      const inner = transport();
+      const net = { cut: false, held: undefined as (() => Promise<unknown>) | undefined, rekeys: 0 };
+      const platform = createMemoryPlatform({
+        transport: {
+          openSocket: (path) => inner.openSocket(path),
+          async request(method, path, body) {
+            if (net.cut) throw new Error('offline');
+            if (path !== REKEY) return inner.request(method, path, body);
+            net.rekeys++;
+            net.cut = true;
+            net.held = () => inner.request(method, path, body);
+            if (sent) expect((await net.held()) as { status: number }).toMatchObject({ status: 200 });
+            throw new Error('connection lost');
+          },
+        },
+      });
+      const { account, words: old } = await Account.signUp(platform, server.url);
+      await expect(account.changeAccountKey()).rejects.toThrow();
+      expect(account.keyChange.value).toBe('unconfirmed');
+      await expect(account.showWords()).rejects.toThrow();
+      return { account, old, net };
+    }
+    const newWords = (a: Account) => (a.keyChange.value as { words: string[] }).words;
+    const wait = (ms: number) => {
+      const now = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => now() + ms);
+    };
+
+    test('the server took it: found on the live session, and only the new words sign in', async () => {
+      const { account, old, net } = await interrupted(true);
+      net.cut = false;
+      await account.settleKey();
+      expect((await signIn(newWords(account))).identity).toEqual(account.identity);
+      expect((await rejection(Account.signIn(device(), server.url, old.join(' ')))).status).toBe(401);
+    });
+
+    test('the server took it and the app was closed: the next start finds it, with no session left', async () => {
+      const { account } = await interrupted(true);
+      const [back] = await Account.resume(restart(account.platform));
+      expect(back!.keyChange.value).toBe('unconfirmed');
+      await expect(back!.showWords()).rejects.toThrow();
+      await back!.settleKey();
+      expect((await signIn(newWords(back!))).identity).toEqual(account.identity);
+    });
+
+    test('changing it again after the server took it: that key is found, and no other is sent', async () => {
+      const { account, net } = await interrupted(true);
+      net.cut = false;
+      const words = await account.changeAccountKey();
+      expect(net.rekeys).toBe(1);
+      expect((await signIn(words)).identity).toEqual(account.identity);
+    });
+
+    test('the server never got it: removed in the end, a request that arrives after that is refused, and the old words work', async () => {
+      const { account, old, net } = await interrupted(false);
+      net.cut = false;
+      await account.settleKey();
+      expect(account.keyChange.value).toBe('unconfirmed');
+      wait(121_000);
+      await account.settleKey();
+      expect(account.keyChange.value).toBe('kept');
+      // Within the server's 60 seconds: only the fresh challenge ended it.
+      expect(await net.held!()).toMatchObject({ status: 401 });
+      expect(await account.showWords()).toEqual(old);
+      expect((await signIn(old)).identity).toEqual(account.identity);
+    });
+
+    test('the request arrives late, after a check: still found', async () => {
+      const { account, net } = await interrupted(false);
+      net.cut = false;
+      await account.settleKey();
+      expect(await net.held!()).toMatchObject({ status: 200 });
+      wait(121_000);
+      await account.settleKey();
+      expect((await signIn(newWords(account))).identity).toEqual(account.identity);
+    });
   });
 
   test('a restart keeps the account: offline from the vault, then online again', async () => {

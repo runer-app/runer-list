@@ -136,6 +136,83 @@ fn a_new_account_key_is_kept() {
 }
 
 #[test]
+fn a_pending_account_key_survives_a_restart_and_goes_when_settled() {
+    let d = Device::default();
+    let (mut v, acct, _, _) = signed_up(&d);
+    let old_words = v.show_words(&acct).unwrap();
+    let next = || d.keychain.get(&format!("account-next/{acct}")).unwrap();
+    let r = v.change_account_key(&acct).unwrap();
+    assert!(next().is_some(), "in the keychain before the request goes out");
+
+    let mut after = d.open();
+    assert_eq!(after.pending_account_key(&acct), v.pending_account_key(&acct));
+    assert!(after.show_words(&acct).is_err());
+    assert!(after.account_key_taken(&acct, 2, &r.bundle).unwrap());
+    assert_eq!(after.change_account_key(&acct).unwrap().auth_pub, r.auth_pub);
+    let words = after.commit_account_key(&acct).unwrap();
+    assert!(next().is_none());
+    assert_eq!(d.open().show_words(&acct).unwrap(), words);
+
+    let mut v = d.open();
+    v.change_account_key(&acct).unwrap();
+    v.discard_account_key(&acct).unwrap();
+    assert!(next().is_none());
+    assert_eq!(d.open().show_words(&acct).unwrap(), words);
+    assert_ne!(words, old_words);
+
+    v.change_account_key(&acct).unwrap();
+    v.sign_out(&acct).unwrap();
+    assert!(next().is_none());
+    assert!(d.store.scan("").unwrap().is_empty());
+}
+
+#[test]
+fn a_pending_account_key_survives_losing_the_stores_record_of_it() {
+    let d = Device::default();
+    let (mut v, acct, _, _) = signed_up(&d);
+    let r = v.change_account_key(&acct).unwrap();
+    d.store.clone().delete(&format!("next/{acct}")).unwrap();
+    let mut after = d.open();
+    assert!(after.account_key_taken(&acct, 2, &r.bundle).unwrap());
+    let words = after.commit_account_key(&acct).unwrap();
+    assert_eq!(d.open().show_words(&acct).unwrap(), words);
+}
+
+/// Each way a commit can stop halfway: the new key alone, in both places, or not yet in place.
+#[test]
+fn a_commit_stopped_halfway_never_loses_the_new_key() {
+    for stop in ["old key removed", "new key in both", "record only"] {
+        let d = Device::default();
+        let (mut v, acct, _, list) = signed_up(&d);
+        let (main, next) = (format!("account/{acct}"), format!("account-next/{acct}"));
+        let r = v.change_account_key(&acct).unwrap();
+        let mut keychain = d.keychain.clone();
+        let mut store = d.store.clone();
+        let marker = store.get(&format!("next/{acct}")).unwrap().unwrap();
+        let (old_key, new_key) = (keychain.get(&main).unwrap().unwrap(), keychain.get(&next).unwrap().unwrap());
+        let words = v.commit_account_key(&acct).unwrap();
+        store.put(&format!("next/{acct}"), &marker).unwrap();
+        keychain.set(&next, &new_key).unwrap();
+        match stop {
+            "old key removed" => keychain.delete(&main).unwrap(),
+            "record only" => keychain.set(&main, &old_key).unwrap(),
+            _ => {}
+        }
+
+        let mut after = d.open();
+        if stop == "record only" {
+            assert!(after.account_key_taken(&acct, 2, &r.bundle).unwrap());
+            assert_eq!(after.commit_account_key(&acct).unwrap(), words);
+        }
+        assert_eq!(after.show_words(&acct).unwrap(), words, "{stop}");
+        assert_eq!(after.accounts()[0].bundle_gen, 2, "{stop}");
+        assert!(after.list_state(&acct, &list).is_ok(), "{stop}");
+        assert_eq!(d.keychain.get(&next).unwrap(), None, "{stop}");
+        assert_eq!(d.open().show_words(&acct).unwrap(), words, "{stop}");
+    }
+}
+
+#[test]
 fn sign_out_and_forget_list_remove_what_was_stored() {
     let d = Device::default();
     let (mut v, acct, inbox, list) = signed_up(&d);

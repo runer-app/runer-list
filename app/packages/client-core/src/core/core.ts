@@ -9,7 +9,7 @@
  * invite named) and passes the same URL here, for the login message.
  */
 
-import { Account, type Notice } from '../account/account.js';
+import { Account, type KeyChange, type Notice } from '../account/account.js';
 import { toBase64url } from '../base64url.js';
 import type { AddOptions, AddTaskOptions, Ticked } from '../list/doc.js';
 import type { ListSnapshot } from '../list/item.js';
@@ -518,11 +518,21 @@ export class ClientCore {
     this.notificationPermission().catch((e: unknown) => this.log(`reminders: reading the permission failed: ${logReason(e)}`));
   }
 
-  /** E2EE §9.2. Every other session is signed out. Show the new words once. */
+  /** A change of account key to tell the user about: unconfirmed, or the new words until `keyChangeSeen`. It survives a restart. */
+  get keyChange(): Readable<KeyChange | null> {
+    return this.account.keyChange;
+  }
+
+  keyChangeSeen(): Promise<void> {
+    return this.account.keyChangeSeen();
+  }
+
+  /** E2EE §9.2. Every other session is signed out. The new words are in `keyChange` too. While one is unconfirmed: tries that one again. */
   async changeAccountKey(): Promise<{ accountKeyWords: string[] }> {
     return { accountKeyWords: await this.account.changeAccountKey() };
   }
 
+  /** Rejects while a change of account key is unconfirmed. */
   showAccountKey(): Promise<string[]> {
     return this.account.showWords();
   }

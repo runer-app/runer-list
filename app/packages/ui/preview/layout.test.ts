@@ -190,6 +190,18 @@ for (const [engine, name] of ['chromium', 'webkit'].entries()) {
       await join.close();
     });
 
+    test(`${name} at ${width}: the new account key fits, and only its button closes it`, async () => {
+      const page = await open(engine, width, '?key');
+      const dialog = page.getByRole('alertdialog', { name: 'Your account key' });
+      await assertNoSideways(page, 'the new account key');
+      await page.keyboard.press('Escape');
+      await page.mouse.click(2, 400);
+      assert.equal(await dialog.count(), 1, 'Escape and a press outside leave it open');
+      await dialog.getByRole('button', { name: 'I’ve written them down' }).click();
+      assert.equal(await dialog.count(), 0);
+      await page.close();
+    });
+
     test(`${name} at ${width}: the new-device notice fits, and its button and Dismiss work`, async () => {
       const page = await open(engine, width, '?device');
       const notice = page.getByRole('alert').filter({ hasText: 'A new device signed in' });

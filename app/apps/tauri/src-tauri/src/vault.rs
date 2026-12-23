@@ -83,6 +83,16 @@ pub struct SignUp {
 pub struct Rekeyed {
     auth_pub: B64,
     bundle: B64,
+    bundle_gen: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingAccountKey {
+    auth_pub: B64,
+    bundle_gen: u64,
+    /// Unix milliseconds.
+    sent_at: u64,
 }
 
 #[derive(Serialize)]
@@ -341,8 +351,34 @@ pub async fn vault_load_identity(
 pub async fn vault_change_account_key(vault: S<'_>, account: String) -> Result<Rekeyed> {
     vault.with(|v| {
         let r = v.change_account_key(&account)?;
-        Ok(Rekeyed { auth_pub: r.auth_pub[..].into(), bundle: r.bundle.into() })
+        Ok(Rekeyed { auth_pub: r.auth_pub[..].into(), bundle: r.bundle.into(), bundle_gen: r.bundle_gen })
     })
+}
+
+#[tauri::command]
+pub async fn vault_pending_account_key(vault: S<'_>, account: String) -> Result<Option<PendingAccountKey>> {
+    vault.with(|v| {
+        Ok(v.pending_account_key(&account)?.map(|p| PendingAccountKey {
+            auth_pub: p.auth_pub[..].into(),
+            bundle_gen: p.bundle_gen,
+            sent_at: p.sent_at,
+        }))
+    })
+}
+
+#[tauri::command]
+pub async fn vault_sign_pending_login(vault: S<'_>, account: String, nonce: B64) -> Result<B64> {
+    vault.with(|v| Ok(v.sign_pending_login(&account, &nonce.0)?.into()))
+}
+
+#[tauri::command]
+pub async fn vault_account_key_taken(vault: S<'_>, account: String, bundle_gen: u64, bundle: B64) -> Result<bool> {
+    vault.with(|v| Ok(v.account_key_taken(&account, bundle_gen, &bundle.0)?))
+}
+
+#[tauri::command]
+pub async fn vault_discard_account_key(vault: S<'_>, account: String) -> Result<()> {
+    vault.with(|v| Ok(v.discard_account_key(&account)?))
 }
 
 #[tauri::command]

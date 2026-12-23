@@ -113,6 +113,22 @@ const SETTINGS_RETRY_MS = 30_000;
 /** At most one fetch in this long for `settings` frames, however many arrive. */
 const SETTINGS_SIGNAL_MS = 3_000;
 
+/** `LocalStore` table, by vault handle: there while new words haven't been confirmed as written down. */
+const NEW_KEY_TABLE = 'account-key-new';
+/**
+ * How long after it was sent a new account key may still be taken by the server: twice what the server lets a rekey
+ * challenge live (E2EE §9.2).
+ */
+const KEY_SETTLES_MS = 120_000;
+/** A request of a key change without an answer in this long counts as unanswered. */
+const KEY_ANSWER_MS = 30_000;
+
+/**
+ * A change of account key, until the user is done with it: the server may or may not have taken it (`unconfirmed`: the
+ * old words must not be relied on), it didn't (`kept`: the old words still work), or it did, with the new words.
+ */
+export type KeyChange = 'unconfirmed' | 'kept' | { words: string[] };
+
 /** What `notices` holds: news from a log, a list this account can no longer open (named as this device last saw it), one made here that waits for room, or an Inbox the server no longer has, whose changes wait here. */
 export type Notice =
   | LogEvent
@@ -161,8 +177,12 @@ export class Account {
   private settingsExchange: Promise<void> = Promise.resolve();
   private settingsSaved: Promise<void> = Promise.resolve();
   private signedOut = false;
-  private bundleGen = 0;
   private relogin: Promise<void> | null = null;
+  /** `null` when there is nothing to tell. */
+  readonly keyChange = new Writable<KeyChange | null>(null);
+  /** One step of a key change at a time. */
+  private keyWork: Promise<unknown> = Promise.resolve();
+  private keyTimer: ReturnType<typeof setTimeout> | undefined;
 
   private constructor(
     readonly platform: Platform,
@@ -203,7 +223,7 @@ export class Account {
     let words: string[];
     try {
       // A refused sign-up spent its challenge: a retry starts from a new one.
-      const login = await retryRateLimited(async () => {
+      await retryRateLimited(async () => {
         const { nonce, pow_bits } = await data<{ nonce: string; pow_bits: number }>(
           transport.request('POST', '/v1/auth/challenge', { auth_pub: toBase64url(s.authPub) }),
         );
@@ -226,7 +246,6 @@ export class Account {
       ({ words } = await vault.confirmSignUp(s.account));
       await vault.applyLog(s.account, s.inbox.list, [s.inbox.entry]);
       account = new Account(platform, server, s.account, s.authPub, s.identity, s.inbox.list);
-      account.bundleGen = login.bundle_gen;
     } catch (e) {
       await vault.signOut(s.account);
       throw e;
@@ -252,7 +271,6 @@ export class Account {
       const b = await data<Bundle>(platform.transport.request('GET', '/v1/account/bundle'));
       const { identity } = await platform.vault.loadIdentity(r.account, b.bundle_gen, fromBase64url(b.identity_bundle));
       const account = new Account(platform, server, r.account, r.authPub, identity, null);
-      account.bundleGen = b.bundle_gen;
       await account.adoptInbox(login.inbox_id);
       // The settings carry the name, so a new device has both from the start.
       await account.syncSettings().catch(() => undefined);
@@ -272,8 +290,9 @@ export class Account {
     const accounts: Account[] = [];
     for (const s of await platform.vault.storedAccounts()) {
       const account = new Account(platform, s.server, s.account, s.authPub, s.identity, s.inbox);
-      account.bundleGen = s.bundleGen;
       await account.loadSettings();
+      if ((await platform.vault.pendingAccountKey(s.account)) !== null) account.keyChange.set('unconfirmed');
+      else if ((await platform.storage.get(NEW_KEY_TABLE, s.account)) !== null) account.keyChange.set({ words: await account.showWords() });
       if (s.inbox === null) await account.adoptInbox((await account.request<{ inbox_id: ListId }>('GET', '/v1/account')).inbox_id);
       accounts.push(account);
     }
@@ -313,11 +332,12 @@ export class Account {
 
   /** Fetches and opens the Identity Bundle; a lower `bundle_gen` than seen becomes a warning. */
   async loadIdentity(): Promise<void> {
+    // The bundle may be sealed under the pending key: `settleKey` reads it.
+    if (this.keyChange.value === 'unconfirmed') return;
     const b = await this.request<Bundle>('GET', '/v1/account/bundle');
     const r = await this.platform.vault.loadIdentity(this.handle, b.bundle_gen, fromBase64url(b.identity_bundle));
     this.identityKeys = r.identity;
     this.warn(r.warnings);
-    if (r.warnings.length === 0) this.bundleGen = b.bundle_gen;
   }
 
   /** Changes the name, or clears it with an empty one. A setting like the others: it works offline. */
@@ -527,21 +547,121 @@ export class Account {
     return this.platform.vault.showWords(this.handle);
   }
 
-  /** E2EE §9.2. The server revokes every other session. Returns the new words to show once. */
-  async changeAccountKey(): Promise<string[]> {
-    const { vault } = this.platform;
-    const r = await vault.changeAccountKey(this.handle);
-    const nonce = await this.challenge();
-    const out = await this.request<{ bundle_gen: number }>('POST', '/v1/account/rekey', {
-      nonce: toBase64url(nonce),
-      sig: toBase64url(await vault.signServerMessage(this.handle, 'rekey', nonce)),
-      new_auth_pub: toBase64url(r.authPub),
-      new_bundle: toBase64url(r.bundle),
-      bundle_gen: this.bundleGen,
+  /**
+   * E2EE §9.2. The server revokes every other session. Returns the new words, which `keyChange` holds until
+   * `keyChangeSeen`. When it is unclear whether the server took the key, it is checked once at once, and then by
+   * `settleKey`. Called again before that is settled, it settles it or sends the same key again.
+   */
+  changeAccountKey(): Promise<string[]> {
+    return this.keyStep(async () => {
+      const before = await this.settle();
+      if (before === 'taken') return this.showWords();
+      const { vault } = this.platform;
+      let nonce: Uint8Array;
+      let r: Awaited<ReturnType<typeof vault.changeAccountKey>>;
+      try {
+        // Before the key is saved: without a connection nothing has changed. A fresh challenge also ends an earlier one.
+        nonce = await this.challenge();
+        r = await vault.changeAccountKey(this.handle);
+      } catch (e) {
+        if (before === 'kept') this.keyChange.set('kept');
+        throw e;
+      }
+      // Said of an earlier change: from here on the old words may stop working.
+      if (this.keyChange.value === 'kept') this.keyChange.set(null);
+      try {
+        await answered(
+          this.request('POST', '/v1/account/rekey', {
+            nonce: toBase64url(nonce),
+            sig: toBase64url(await vault.signServerMessage(this.handle, 'rekey', nonce)),
+            new_auth_pub: toBase64url(r.authPub),
+            new_bundle: toBase64url(r.bundle),
+            bundle_gen: r.bundleGen - 1,
+          }),
+        );
+        return await this.adoptKey(r);
+      } catch (e) {
+        // Whatever went wrong, the server may have taken the key.
+        this.keyChange.set('unconfirmed');
+        const after = await this.settle().catch(() => 'open');
+        if (after === 'taken') return this.showWords();
+        if (after === 'kept') this.keyChange.set('kept');
+        throw e;
+      }
     });
-    const { words } = await r.commit();
-    this.authPub = r.authPub;
-    this.bundleGen = out.bundle_gen;
+  }
+
+  /** Finds out whether the server took a new key it never confirmed. One check; the sync calls it at each connection. */
+  async settleKey(): Promise<void> {
+    if (this.keyChange.value === 'unconfirmed') await this.settleStep(true);
+  }
+
+  private settleStep(again: boolean): Promise<void> {
+    return this.keyStep(async () => {
+      if ((await this.settle(again)) === 'kept') this.keyChange.set('kept');
+    });
+  }
+
+  /** The user has written the new words down, or read that the old ones still work. */
+  async keyChangeSeen(): Promise<void> {
+    if (this.keyChange.value === 'unconfirmed') return;
+    this.keyChange.set(null);
+    await this.platform.storage.delete(NEW_KEY_TABLE, this.handle);
+  }
+
+  private keyStep<T>(step: () => Promise<T>): Promise<T> {
+    const run = this.keyWork.then(step);
+    this.keyWork = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * One look at the bundle decides: sealed under the pending key, the server took it. Still the old one, the request
+   * may be on its way, so the key is kept until the server can no longer take it; then it goes, after a last look.
+   * `again`: left unsettled, also by a check that fails, one timer looks once more. The timer's own look sets no other.
+   * The caller tells the user of `kept`, unless it is about to send a new key.
+   */
+  private async settle(again = true): Promise<'none' | 'taken' | 'kept' | 'open'> {
+    const { vault } = this.platform;
+    const next = await vault.pendingAccountKey(this.handle);
+    if (next === null || this.signedOut) return 'none';
+    // Absolute, so a clock set back can't keep it open: the challenge below is what makes removing the key safe.
+    const age = Math.abs(Date.now() - next.sentAt);
+    clearTimeout(this.keyTimer);
+    // A second past it, so an early timer doesn't find it still too young.
+    const wait = age < KEY_SETTLES_MS ? KEY_SETTLES_MS - age + 1000 : KEY_SETTLES_MS;
+    if (again) this.keyTimer = setTimeout(() => void this.settleStep(false).catch(() => undefined), wait);
+    const look = async (): Promise<'taken' | 'old' | 'other'> => {
+      const b = await answered(this.request<Bundle>('GET', '/v1/account/bundle'));
+      if (await vault.accountKeyTaken(this.handle, b.bundle_gen, fromBase64url(b.identity_bundle))) return 'taken';
+      return b.bundle_gen < next.bundleGen ? 'old' : 'other';
+    };
+    let seen = await look();
+    if (seen === 'old') {
+      if (age < KEY_SETTLES_MS) return 'open';
+      // The server keeps one rekey challenge per account: a new one ends the old, and any request signed over it.
+      await this.challenge();
+      seen = await look();
+    }
+    if (seen === 'taken') {
+      await this.adoptKey(next);
+      return 'taken';
+    }
+    // A bundle that is neither the old one nor ours proves nothing: the key stays.
+    if (seen === 'other') return 'open';
+    await vault.discardAccountKey(this.handle);
+    clearTimeout(this.keyTimer);
+    return 'kept';
+  }
+
+  /** The server took the pending key. */
+  private async adoptKey(next: { authPub: Uint8Array }): Promise<string[]> {
+    // First, so the words are shown at the next start if the app closes here. The key matters more than the note.
+    await this.platform.storage.put(NEW_KEY_TABLE, this.handle, new Uint8Array([1])).catch(() => undefined);
+    const { words } = await this.platform.vault.commitAccountKey(this.handle);
+    clearTimeout(this.keyTimer);
+    this.authPub = next.authPub;
+    this.keyChange.set({ words });
     return words;
   }
 
@@ -556,14 +676,16 @@ export class Account {
     this.signedOut = true;
     clearTimeout(this.signalTimer);
     clearTimeout(this.settingsRetry);
+    clearTimeout(this.keyTimer);
     await this.settingsSaved.catch(() => undefined);
     await this.platform.storage.delete(SETTINGS_TABLE, this.handle);
     await this.platform.storage.delete(UNSENT_SETTINGS_TABLE, this.handle);
+    await this.platform.storage.delete(NEW_KEY_TABLE, this.handle);
     await this.platform.vault.signOut(this.handle);
   }
 
   private async challenge(): Promise<Uint8Array> {
-    const { nonce } = await this.request<{ nonce: string }>('POST', '/v1/account/rekey/challenge');
+    const { nonce } = await answered(this.request<{ nonce: string }>('POST', '/v1/account/rekey/challenge'));
     return fromBase64url(nonce);
   }
 
@@ -571,18 +693,37 @@ export class Account {
    * One login at a time, however many requests hit a 401 together. A refusal
    * is tried once more: a stale challenge is refused the same way, and a
    * server restart loses them, but only a refused key is refused twice.
+   * With a new account key pending, a refused old key means the server may
+   * have taken the new one: that is tried the same way before giving up.
    */
   private reauth(): Promise<void> {
-    const login = () => loginWith(this.platform, this.handle, this.authPub);
-    this.relogin ??= login()
-      .catch((e: unknown) => {
+    const { vault } = this.platform;
+    const twice = (login: () => Promise<LoginResult>) =>
+      login().catch((e: unknown) => {
         if (loginRefused(e)) return login();
         throw e;
+      });
+    const tried = this.authPub;
+    this.relogin ??= twice(() => loginWith(this.platform, this.handle, tried))
+      .catch(async (e: unknown) => {
+        if (!loginRefused(e)) throw e;
+        const next = await vault.pendingAccountKey(this.handle);
+        // Settled while this login was on its way: the old key was refused, but the new one is ours now.
+        if (next === null && this.authPub !== tried) return twice(() => loginWith(this.platform, this.handle, this.authPub));
+        if (next === null) throw e;
+        return twice(() => loginWith(this.platform, this.handle, next.authPub, (nonce) => vault.signPendingLogin(this.handle, nonce)));
       })
       .then(() => undefined)
       .finally(() => (this.relogin = null));
     return this.relogin;
   }
+}
+
+/** Fails after `KEY_ANSWER_MS`: a dead connection must not hold up a key change, or the check after it. */
+function answered<T>(request: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('network: no answer')), KEY_ANSWER_MS)));
+  return Promise.race([request, late]).finally(() => clearTimeout(timer));
 }
 
 /** A signed log entry as request fields: `<prefix>_entry` and `<prefix>_sig`. */
@@ -595,11 +736,16 @@ export function loginRefused(e: unknown): boolean {
   return e instanceof ApiError && e.code === 'invalid_credentials';
 }
 
-function loginWith(platform: Platform, account: AccountHandle, authPub: Uint8Array): Promise<LoginResult> {
+function loginWith(
+  platform: Platform,
+  account: AccountHandle,
+  authPub: Uint8Array,
+  sign = (nonce: Uint8Array) => platform.vault.signServerMessage(account, 'login', nonce),
+): Promise<LoginResult> {
   const auth_pub = toBase64url(authPub);
   return retryRateLimited(async () => {
     const { nonce } = await data<{ nonce: string }>(platform.transport.request('POST', '/v1/auth/challenge', { auth_pub }));
-    const sig = await platform.vault.signServerMessage(account, 'login', fromBase64url(nonce));
+    const sig = await sign(fromBase64url(nonce));
     const device_id = toBase64url(await platform.vault.deviceId(account));
     return data<LoginResult>(platform.transport.request('POST', '/v1/auth/login', { auth_pub, nonce, sig: toBase64url(sig), device_id }));
   });
