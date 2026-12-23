@@ -80,6 +80,8 @@ export interface ListSummary {
   members: PublicIdentity[];
   /** More than one member. */
   shared: boolean;
+  /** The server no longer has our list: ask whether to `keep` or `discard` it. Read-only until then. */
+  lost: boolean;
   /** What members are called in this list, by member id; a member with no name isn't in it. */
   names: Record<string, string>;
 }
@@ -134,6 +136,10 @@ export interface ListHandle {
   moveToList(id: string, target: ListId, index?: number): boolean;
   /** Owner only; the server refuses the Inbox. */
   delete(): Promise<void>;
+  /** For a `lost` list: back to the server, or a new private list if it was ever shared. Returns its id, which is new for a copy. */
+  keep(): Promise<ListId>;
+  /** For a `lost` list: removes it from this device. */
+  discard(): Promise<void>;
 
   // Sharing. The owner-only ones are refused for members, by the vault and the server.
   /** Link invites still open, from the verified log (expired ones too, until the owner's app rotates). */
@@ -589,6 +595,12 @@ export class ClientCore {
         return moveItem(doc, to, item, index);
       },
       delete: () => sync.deleteList(id),
+      keep: async () => {
+        const kept = await sync.keep(id);
+        await this.loadStates();
+        return kept;
+      },
+      discard: () => sync.discard(id),
       openInvites: state?.openInvites ?? [],
       addMember: (signPub) => this.changeMembers(() => addMember(this.account, id, signPub)),
       removeMember: (signPub) => this.changeMembers(() => removeMember(this.account, id, signPub)),
@@ -749,6 +761,7 @@ export class ClientCore {
             role: state !== undefined && this.isOwner(state) ? 'owner' : 'member',
             members,
             shared: members.length > 1,
+            lost: l.lost === true,
             names: memberNames(l.people, state),
           };
         }),

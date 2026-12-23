@@ -35,6 +35,8 @@ export interface ListSnapshot {
   updateNeeded?: 'doc' | 'log';
   /** Set while the server refuses the list for the account's list limit (`ListDoc.noRoom`): show it read-only. */
   noRoom?: true;
+  /** Set while we ask whether to keep our list, which the server no longer has (`ListDoc.lost`): show it read-only. */
+  lost?: true;
 }
 
 export class ListError extends Error {

@@ -335,10 +335,10 @@ func TestBehindLoadBalancerSnapshotCatchUpMissesNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "snapshot", f["t"])
 		require.EqualValues(t, head, f["covers_seq"])
-		for seq := head + 1; seq <= 40; seq++ {
+		for seq := head; seq <= 40; seq++ { // from the last one it covers
 			f, err := conn.RecvUntil(ctx, isType("update"))
 			require.NoError(t, err)
-			require.EqualValues(t, seq, f["seq"], "every update after the snapshot, in order")
+			require.EqualValues(t, seq, f["seq"], "every update from the end of the snapshot, in order")
 		}
 		synced, err := conn.RecvUntil(ctx, isType("synced"))
 		require.NoError(t, err)

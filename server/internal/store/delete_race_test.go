@@ -53,7 +53,7 @@ func TestLogReadDuringDeletionIsWholeOrForbidden(t *testing.T) {
 				}
 			}()
 		}
-		require.NoError(t, groups.Delete(ctx, list, ownerID))
+		require.NoError(t, groups.Delete(ctx, list, ownerID, nil))
 		wg.Wait()
 	}
 	require.Zero(t, empty.Load(), "a member was served a partial log (%d whole, %d forbidden)", whole.Load(), forbidden.Load())

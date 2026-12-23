@@ -113,11 +113,12 @@ const SETTINGS_RETRY_MS = 30_000;
 /** At most one fetch in this long for `settings` frames, however many arrive. */
 const SETTINGS_SIGNAL_MS = 3_000;
 
-/** What `notices` holds: news from a log, a list this account can no longer open (named as this device last saw it), or one made here that waits for room. */
+/** What `notices` holds: news from a log, a list this account can no longer open (named as this device last saw it), one made here that waits for room, or an Inbox the server no longer has, whose changes wait here. */
 export type Notice =
   | LogEvent
   | { kind: 'lost-access'; list: ListId; name: string }
-  | { kind: 'no-room'; list: ListId; name: string; limit: number };
+  | { kind: 'no-room'; list: ListId; name: string; limit: number }
+  | { kind: 'inbox-lost' };
 
 export class Account {
   /** Security warnings seen so far. */
@@ -489,6 +490,11 @@ export class Account {
     const me = toBase64url(this.identity.signPub);
     const news = events.filter((e) => e.kind === 'rotated' || toBase64url(e.member) !== me);
     if (news.length > 0) this.notices.set([...this.notices.value, ...news]);
+  }
+
+  /** Adds to `notices`: the server no longer has our Inbox. It stays, and so do its changes. */
+  inboxLost(): void {
+    this.notices.set([...this.notices.value, { kind: 'inbox-lost' }]);
   }
 
   /** Adds to `notices`: a list made on this device that the server refused for the account's list limit, now read-only here. */

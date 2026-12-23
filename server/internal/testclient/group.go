@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -163,6 +164,24 @@ func (c *Client) ListGroupMembers(ctx context.Context, groupID string) ([]GroupM
 	return out, err
 }
 
+// DeleteGroup deletes the list as an app from before signed deletions does.
 func (c *Client) DeleteGroup(ctx context.Context, groupID string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/groups/"+groupID, nil, nil)
+}
+
+// DeleteGroupSigned deletes the list with the owner's signed deletion of
+// signedID (E2EE §8.5), which is the same list unless a test says otherwise.
+func (c *Client) DeleteGroupSigned(ctx context.Context, groupID, signedID string) (sig []byte, err error) {
+	id, err := hex.DecodeString(signedID)
+	if err != nil {
+		return nil, err
+	}
+	sig = ed25519.Sign(c.Identity.SignPriv, append([]byte("runer/v1/delete-list\x00"), id...))
+	return sig, c.do(ctx, http.MethodDelete, "/v1/groups/"+groupID, map[string]string{"sig": b64(sig)}, nil)
+}
+
+func (c *Client) GetDeletion(ctx context.Context, groupID string) (sig string, err error) {
+	var out struct{ Sig string }
+	err = c.do(ctx, http.MethodGet, "/v1/groups/"+groupID+"/deletion", nil, &out)
+	return out.Sig, err
 }

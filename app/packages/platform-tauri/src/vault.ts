@@ -187,6 +187,19 @@ export class TauriVault implements Vault {
     await this.call('forget_list', { account, list });
   }
 
+  async signListDeletion(account: AccountHandle, list: ListId) {
+    return b(await this.call<B64>('sign_list_deletion', { account, list }));
+  }
+
+  async checkListDeletion(account: AccountHandle, list: ListId, sig: Uint8Array) {
+    return this.call<boolean>('check_list_deletion', { account, list, sig: s(sig) });
+  }
+
+  async loneGenesis(account: AccountHandle, list: ListId) {
+    const e = await this.call<WireEntry | null>('lone_genesis', { account, list });
+    return e === null ? null : { raw: b(e.raw), sig: b(e.sig) };
+  }
+
   async createList(account: AccountHandle) {
     return newList(await this.call<WireNewList>('create_list', { account }));
   }

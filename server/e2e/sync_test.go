@@ -153,7 +153,8 @@ func TestSnapshotCatchUp(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// A third client joins fresh: snapshot, then only the post-snapshot tail.
+	// A third client joins fresh: snapshot, then the last update it covers (whose
+	// sig goes with the cursor) and the tail after it.
 	carol := newClient(t, baseURL)
 	require.NoError(t, carol.Signup(ctx, []byte("carol-bundle")))
 	ws = addMember(t, ctx, alice, ws, carol)
@@ -170,17 +171,43 @@ func TestSnapshotCatchUp(t *testing.T) {
 	require.EqualValues(t, 3, snap["covers_seq"])
 
 	var tail []string
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		f, err := carolConn.RecvUntil(ctx, isType("update"))
 		require.NoError(t, err)
 		msg := f["msg"].(map[string]any)
 		tail = append(tail, msg["ct"].(string))
 	}
-	require.Equal(t, []string{"post-3", "post-4"}, tail)
+	require.Equal(t, []string{"pre-2", "post-3", "post-4"}, tail)
 
 	synced, err := carolConn.RecvUntil(ctx, isType("synced"))
 	require.NoError(t, err)
 	require.EqualValues(t, 5, synced["head"])
+	require.NotContains(t, synced, "since_sig", "nothing to compare from 0")
+}
+
+// `synced` says which update is stored at the client's cursor, so a client
+// sees that the server went back, or that other content took its place.
+func TestSyncedTellsTheUpdateAtTheCursor(t *testing.T) {
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
+	ctx := context.Background()
+	alice := newClient(t, baseURL)
+	require.NoError(t, alice.Signup(ctx, []byte("x")))
+	l := createList(t, ctx, alice)
+	sendUpdate(t, ctx, alice, l, "one")
+	var seq int64
+	var sig string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT seq, convert_from(msg, 'UTF8')::json->>'sig' FROM list_updates WHERE list_id = $1`, l.ID).Scan(&seq, &sig))
+	require.NotEmpty(t, sig)
+
+	conn, err := alice.DialSync(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	for since, want := range map[int64]string{seq: sig, seq + 7: ""} {
+		require.NoError(t, conn.Sub(ctx, l.ID, since))
+		synced, err := conn.RecvUntil(ctx, isType("synced"))
+		require.NoError(t, err)
+		require.Equal(t, want, synced["since_sig"])
+	}
 }
 
 // A snapshot claiming to cover updates that don't exist yet would hide

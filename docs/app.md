@@ -295,7 +295,9 @@ sequenceDiagram
 - **Snapshots** follow Sync §7. Only our own acknowledged snapshot replaces stored content; others' are stored beside the updates (E2EE §7).
 - **HTTP `429`** is waited out for its `Retry-After` and tried again (`retryRateLimited`), up to three times and for waits up to a minute, without a message; a sign-in starts again from a new challenge.
 - **Plan limits** (`list_limit`, `member_limit`) fail the step with an `ApiError` carrying `limit`, and the UI says it in one sentence. A list refused at creation is removed from the device. One made offline that meets the limit when it reaches the server stays on the device read-only (`ListDoc.noRoom`, every write refused) with a `no-room` notice; it is offered again at each connect and after a list is deleted, and unlocks with its content once the server takes it.
-- **Write errors:** `stale-epoch` catches up the log, opens our outbox items with the old key in the vault and seals them again (no plaintext outbox). `rate-limited` resends after 1 s, keeping its place in flight; at most 20 writes are in flight per socket, the rest wait their turn. `forbidden`, `too-large` and `bad-request` drop the item; the edit stays in the document and goes out with the next snapshot.
+- **Write errors:** `stale-epoch` catches up the log, opens our outbox items with the old key in the vault and seals them again (no plaintext outbox). `rate-limited` resends after 1 s, keeping its place in flight; at most 20 writes are in flight per socket, the rest wait their turn. `too-large` and `bad-request` drop the item; the edit stays in the document and goes out with the next snapshot. `forbidden` keeps it until the list itself goes. Updates over 350 KiB are split first (`sync/split.ts`).
+- **Our own list missing on the server** (E2EE §8.5): without our signed deletion it stays, not subscribed, read-only (`ListDoc.lost`, `ListSummary.lost`) until the user answers `LostList.svelte` with `ListHandle.keep` or `discard`. A missing Inbox stays usable, with an `inbox-lost` notice.
+- **A server that went back** (Sync §4): `Sync.wentBack` starts a list over and `sendMissing` queues what the server lacks. The waits between tries are in memory (`rereadMs`), so a restart tries at once.
 
 ---
 
@@ -442,7 +444,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 |---|---|
 | Account Keys (`account/<handle>`), device cache key (`cache-key`) | OS keychain, read only by the vault |
 | Identity secrets (the Ed25519 and X-Wing seeds), bundle_gen, server, device id (`acct/<handle>`, format version 3; versions 1 and 2 held an X25519 key and aren't read: the account is gone from the device); verified log entries (`log/<handle>/<list>/<seq>`) | Vault store, sealed under the cache key |
-| Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
+| Updates and snapshots (`<handle>/<list>/u/<seq>`, `/s/<covers_seq>`), cursor (`since`) and the `sig` at it (`cursor-sig`), outbox (`<cid>`) | `LocalStore`, server ciphertext unchanged |
 | Device settings: a dismissed reminder hint, and the privacy settings of an app from before until the account has them (table `settings`, key `<handle>`) | `LocalStore`, plain JSON; never synced |
 | Yjs documents, search index, Today, My tasks | Memory only |
 | The widget's snapshot (`today.json`): Today and tomorrow: due dates and, unless the widget's setting is off, titles, times and list names | iOS: App Group container `group.app.runer.list`, plaintext, Data Protection `completeUntilFirstUserAuthentication` (§6.5). The only plaintext content at rest |
@@ -467,7 +469,7 @@ A browser app would load its code from a server on every visit, so whoever contr
 |---|---|---|
 | `cargo test` | Vectors, Ed25519 edge cases, log fixtures, vault behaviour | `make test` |
 | vitest (`client-core`, `ui`) | List, views, search, reminders, invite links; the vault through the add-on; the sync engine against an in-memory server; components | `make test` |
-| e2e (`e2e/against-server.sh`) | `client-core` with the real vault against the real server and PostgreSQL: sharing, removal, concurrent edits, stale-epoch resend, the adversarial proxy, a plaintext canary | `make test`, CI |
+| e2e (`e2e/against-server.sh`) | `client-core` with the real vault against the real server and PostgreSQL: sharing, removal, concurrent edits, stale-epoch resend, the adversarial proxy, a plaintext canary; then, on its own, a real database backup and restore (`restore.test.ts`) | `make test`, CI |
 | Smoke | Sign up → add a task → restart → still there; reminders on a real phone | By hand |
 
 The in-memory server checks little of what the real one does; the e2e suite is what holds the app to the server. There is no WebDriver test: Tauri's driver runs only on Linux.

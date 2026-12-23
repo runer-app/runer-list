@@ -5,6 +5,7 @@
 
 use runer_crypto::account::*;
 use runer_crypto::content::*;
+use runer_crypto::deletion::{deletion_message, sign_deletion, verify_deletion};
 use runer_crypto::invite::*;
 use runer_crypto::list_keys::*;
 use runer_crypto::safety::safety_code;
@@ -175,6 +176,21 @@ fn invite() {
     assert_eq!(join_proof_message(&list, &joiner).unwrap(), unhex(&link["join_message"]));
     assert_eq!(sign_join_proof(&sign_key, &list, &joiner).unwrap().to_vec(), unhex(&link["join_proof"]));
     assert!(verify_join_proof(&unhex(&link["invite_pub"]), &list, &joiner, &unhex(&link["join_proof"])));
+}
+
+#[test]
+fn list_deletion() {
+    let v = load("list-deletion.json");
+    let (id, owner, sig) = (unhex(&v["list_id"]), unhex(&v["owner_sign_pub"]), unhex(&v["sig"]));
+    assert_eq!(deletion_message(&id).unwrap(), unhex(&v["message"]));
+    assert!(verify_deletion(&owner, &id, &sig));
+
+    let mut other = id.clone();
+    other[0] ^= 1;
+    assert!(!verify_deletion(&owner, &other, &sig), "another list's");
+    let stranger = SigningKeyPair::from_seed(&[7; 32]).unwrap();
+    assert!(!verify_deletion(&owner, &id, &sign_deletion(&stranger, &id).unwrap()), "another person's");
+    assert!(!verify_deletion(&owner, &id, &[]));
 }
 
 #[test]

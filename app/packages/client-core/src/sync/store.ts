@@ -5,7 +5,9 @@
  *
  * Tables in `LocalStore`, keys prefixed by the account's vault handle:
  * - `content`: `<acct>/<list>/u/<seq>` an update's `msg`, `<acct>/<list>/s/<covers_seq>` a snapshot's
+ *   (`s/0` is our own whole state, kept by `startOver`)
  * - `cursor`:  `<acct>/<list>` the highest `seq` delivered (`since` for the next `sub`)
+ * - `cursor-sig`: `<acct>/<list>` the `sig` of the update at the cursor, to tell whether the server still holds it
  * - `outbox`:  `<acct>/<list>/<cid>` a sealed update not yet acknowledged
  * - `created`: `<acct>/<list>` the genesis of a list made here that the server hasn't accepted yet
  */
@@ -106,6 +108,32 @@ export class ContentStore {
     return v === null ? 0 : fromBytes<number>(v);
   }
 
+  /** The `sig` of the update at the cursor; `undefined` when this device never saw it (an older app or server). */
+  async cursorSig(list: ListId): Promise<string | undefined> {
+    const v = await this.store.get('cursor-sig', this.cursorKey(list));
+    return v === null ? undefined : fromBytes<string>(v);
+  }
+
+  async setCursorSig(list: ListId, sig: string): Promise<void> {
+    await this.store.put('cursor-sig', this.cursorKey(list), toBytes(sig));
+  }
+
+  /**
+   * The server went back or lost the list: it reuses numbers this device
+   * has content under, so `full`, our whole state, replaces all of it as
+   * `s/0`, and the cursor starts over. With `genesis` the list also counts
+   * as made here and not yet on the server (`create`).
+   */
+  async startOver(list: ListId, full: WireMsg, genesis?: WireEntry): Promise<void> {
+    await this.store.tx(async (tx) => {
+      for await (const [key] of tx.range('content', this.prefix(list))) await tx.delete('content', key);
+      await tx.put('content', `${this.prefix(list)}s/${pad(0)}`, toBytes(full));
+      await tx.put('cursor', this.cursorKey(list), toBytes(0));
+      await tx.delete('cursor-sig', this.cursorKey(list));
+      if (genesis !== undefined) await tx.put('created', this.cursorKey(list), toBytes(genesis));
+    });
+  }
+
   async load(list: ListId): Promise<StoredContent> {
     const snapshots: StoredContent['snapshots'] = [];
     const updates: StoredContent['updates'] = [];
@@ -117,13 +145,23 @@ export class ContentStore {
     return { since: await this.since(list), snapshots, updates };
   }
 
-  /** Content the server delivered, and the cursor moved to `since` (never back), in one transaction. */
-  async delivered(list: ListId, since: number, updates: { seq: number; msg: WireMsg }[], snapshot?: { coversSeq: number; msg: WireMsg }): Promise<void> {
+  /** Content the server delivered, and the cursor moved to `since` (never back) with `sig`, that update's, in one transaction. */
+  async delivered(
+    list: ListId,
+    since: number,
+    sig: string | undefined,
+    updates: { seq: number; msg: WireMsg }[],
+    snapshot?: { coversSeq: number; msg: WireMsg },
+  ): Promise<void> {
     await this.store.tx(async (tx) => {
       if (snapshot !== undefined) await tx.put('content', `${this.prefix(list)}s/${pad(snapshot.coversSeq)}`, toBytes(snapshot.msg));
       for (const u of updates) await tx.put('content', `${this.prefix(list)}u/${pad(u.seq)}`, toBytes(u.msg));
       const old = await tx.get('cursor', this.cursorKey(list));
-      if (old === null || fromBytes<number>(old) < since) await tx.put('cursor', this.cursorKey(list), toBytes(since));
+      if (old !== null && fromBytes<number>(old) >= since) return;
+      await tx.put('cursor', this.cursorKey(list), toBytes(since));
+      // Never an old sig beside a new cursor: it would look like a server that went back, every time.
+      if (sig === undefined) await tx.delete('cursor-sig', this.cursorKey(list));
+      else await tx.put('cursor-sig', this.cursorKey(list), toBytes(sig));
     });
   }
 
@@ -161,7 +199,9 @@ export class ContentStore {
     await this.store.tx(async (tx) => {
       await tx.put('content', `${this.prefix(item.list)}u/${pad(seq)}`, toBytes(item.msg));
       await tx.delete('outbox', `${this.prefix(item.list)}${item.cid}`);
-      if (since !== undefined) await tx.put('cursor', this.cursorKey(item.list), toBytes(since));
+      if (since === undefined) return;
+      await tx.put('cursor', this.cursorKey(item.list), toBytes(since));
+      await tx.put('cursor-sig', this.cursorKey(item.list), toBytes(item.msg.sig));
     });
   }
 
@@ -184,6 +224,7 @@ export class ContentStore {
         for await (const [key] of tx.range(table, this.prefix(list))) await tx.delete(table, key);
       }
       await tx.delete('cursor', this.cursorKey(list));
+      await tx.delete('cursor-sig', this.cursorKey(list));
       await tx.delete('created', this.cursorKey(list));
     });
   }
@@ -191,7 +232,7 @@ export class ContentStore {
   /** Everything this account has here (sign-out). */
   async clear(): Promise<void> {
     await this.store.tx(async (tx) => {
-      for (const table of ['content', 'outbox', 'cursor', 'created']) {
+      for (const table of ['content', 'outbox', 'cursor', 'cursor-sig', 'created']) {
         for await (const [key] of tx.range(table, `${this.account}/`)) await tx.delete(table, key);
       }
     });

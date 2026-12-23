@@ -157,10 +157,34 @@ export async function append(
   }
 }
 
-/** Owner only: deletes the list for everyone, then forgets it here. The server refuses the Inbox. */
+/** Owner only: deletes the list for everyone, with our signed word for our other devices (E2EE §8.5), then forgets it here. The server refuses the Inbox. */
 export async function deleteList(account: Account, list: ListId): Promise<void> {
-  await account.request('DELETE', `/v1/groups/${list}`);
+  const sig = await account.platform.vault.signListDeletion(account.handle, list);
+  await account.request('DELETE', `/v1/groups/${list}`, { sig: toBase64url(sig) });
   await account.platform.vault.forgetList(account.handle, list);
+}
+
+/**
+ * For a list of ours the server no longer lists: whether we deleted it on
+ * another device (E2EE §8.5). Only the owner's signature, checked against
+ * our verified log, says so; `false` for no answer to that, a bad one or an
+ * older server's. Throws when the server can't be asked now.
+ */
+export async function deletedByUs(account: Account, list: ListId): Promise<boolean> {
+  let answer: { sig: string };
+  try {
+    answer = await account.request<{ sig: string }>('GET', `/v1/groups/${list}/deletion`);
+  } catch (e) {
+    if ((e as { status?: number }).status === 404) return false;
+    throw e;
+  }
+  let sig: Uint8Array;
+  try {
+    sig = fromBase64url(answer.sig);
+  } catch {
+    return false;
+  }
+  return account.platform.vault.checkListDeletion(account.handle, list, sig);
 }
 
 /** The list's verified state, or `null` if this device has no log for it yet. */

@@ -194,6 +194,77 @@ func TestDeletedListLeavesNoRow(t *testing.T) {
 	requireAPIError(t, alice.DeleteGroup(ctx, l.ID), "forbidden")
 }
 
+// The owner's signed deletion is all that is left of the list, only its
+// owner gets it, and it goes with the account.
+func TestSignedDeletionIsKeptForItsOwnerUntilTheAccountGoes(t *testing.T) {
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
+	ctx := context.Background()
+	alice, bob, carol := newClient(t, baseURL), newClient(t, baseURL), newClient(t, baseURL)
+	for _, c := range []*testclient.Client{alice, bob, carol} {
+		require.NoError(t, c.Signup(ctx, []byte("x")))
+	}
+	l := fullList(t, ctx, alice, bob, carol)
+	kept := createList(t, ctx, alice)
+	notes := `SELECT count(*) FROM list_deletions WHERE account_id = $1`
+	left := func(c *testclient.Client) int { return countRows(t, ctx, pool, c.AccountID, notes)[notes] }
+
+	_, err := alice.DeleteGroupSigned(ctx, l.ID, kept.ID)
+	requireAPIError(t, err, "bad_request")
+	_, err = bob.DeleteGroupSigned(ctx, l.ID, l.ID)
+	requireAPIError(t, err, "forbidden")
+	require.Zero(t, left(alice)+left(bob), "a refused deletion keeps nothing")
+	require.Equal(t, 1, countRows(t, ctx, pool, l.ID, listRows[0])[listRows[0]], "and deletes nothing")
+	_, err = alice.GetDeletion(ctx, l.ID)
+	requireAPIError(t, err, "not_found")
+
+	sig, err := alice.DeleteGroupSigned(ctx, l.ID, l.ID)
+	require.NoError(t, err)
+	require.Equal(t, zeroes(listRows), countRows(t, ctx, pool, l.ID, listRows...))
+	got, err := alice.GetDeletion(ctx, l.ID)
+	require.NoError(t, err)
+	require.Equal(t, base64.RawURLEncoding.EncodeToString(sig), got)
+	_, err = bob.GetDeletion(ctx, l.ID)
+	requireAPIError(t, err, "not_found")
+
+	// An older app sends none, and none is kept.
+	require.NoError(t, alice.DeleteGroup(ctx, kept.ID))
+	_, err = alice.GetDeletion(ctx, kept.ID)
+	requireAPIError(t, err, "not_found")
+	require.Equal(t, 1, left(alice))
+
+	mine := createList(t, ctx, bob)
+	_, err = bob.DeleteGroupSigned(ctx, mine.ID, mine.ID)
+	require.NoError(t, err)
+	require.NoError(t, alice.DeleteAccount(ctx))
+	require.Zero(t, left(alice))
+	require.Equal(t, 1, left(bob), "only that account's")
+}
+
+// Creating and deleting over and over doesn't fill the database: the oldest
+// signed deletions go.
+func TestSignedDeletionsAreBounded(t *testing.T) {
+	baseURL, pool := newTestServer(t, auth.DefaultChallengeTTL)
+	ctx := context.Background()
+	alice := newClient(t, baseURL)
+	require.NoError(t, alice.Signup(ctx, []byte("x")))
+	first, last := createList(t, ctx, alice), createList(t, ctx, alice)
+	_, err := alice.DeleteGroupSigned(ctx, first.ID, first.ID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO list_deletions (list_id, account_id, sig)
+		SELECT 'filler-' || g, $1, 'x' FROM generate_series(1, 1500) g`, alice.AccountID)
+	require.NoError(t, err)
+	_, err = alice.DeleteGroupSigned(ctx, last.ID, last.ID)
+	require.NoError(t, err)
+
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM list_deletions WHERE account_id = $1`, alice.AccountID).Scan(&n))
+	require.Equal(t, 1000, n)
+	_, err = alice.GetDeletion(ctx, last.ID)
+	require.NoError(t, err)
+	_, err = alice.GetDeletion(ctx, first.ID)
+	requireAPIError(t, err, "not_found")
+}
+
 // fullList is a list of owner's shared with member, holding an update by
 // each, a snapshot, an open link invite with its package and a pending
 // join request from requester on an approve-first invite.

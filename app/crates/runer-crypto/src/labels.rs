@@ -42,6 +42,7 @@ labels! {
     INVITE_PACKAGE = "invite-package";
     INVITE_JOIN = "invite-join";
     JOIN = "join";
+    DELETE_LIST = "delete-list";
 }
 
 /// `label ‖ 0x00`, the start of every labelled input that isn't an HKDF info.

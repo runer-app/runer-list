@@ -24,6 +24,7 @@ use hpke::{Deserializable as _, Kem as _, OpModeS, Serializable as _};
 use runer_crypto::AgreementKeyPair;
 use runer_crypto::account::*;
 use runer_crypto::content::*;
+use runer_crypto::deletion::{deletion_message, sign_deletion};
 use runer_crypto::encoding::decode_base64url;
 use runer_crypto::invite::*;
 use runer_crypto::labels;
@@ -443,6 +444,24 @@ fn invite() -> J {
     ])
 }
 
+fn list_deletion() -> J {
+    let owner = identity(&ALICE).sign;
+    let id = unhex(LIST);
+    O(vec![
+        (
+            "description",
+            s(
+                "sig = Ed25519(owner's identity key, message); message = label ‖ 0x00 ‖ list_id(32 raw bytes). E2EE §8.5.",
+            ),
+        ),
+        ("label", s(labels::DELETE_LIST)),
+        ("list_id", s(LIST)),
+        ("owner_sign_pub", h(owner.public_key())),
+        ("message", h(deletion_message(&id).unwrap())),
+        ("sig", h(sign_deletion(&owner, &id).unwrap())),
+    ])
+}
+
 fn safety_codes() -> J {
     let case = |name: &'static str, sign_pub: &[u8], agree_pub: &[u8]| {
         O(vec![
@@ -516,6 +535,7 @@ fn generate() -> Vec<(&'static str, String)> {
         ("list-keys.json", list_keys()),
         ("content.json", content()),
         ("invite.json", invite()),
+        ("list-deletion.json", list_deletion()),
         ("safety-code.json", safety_codes()),
         ("xwing.json", xwing()),
     ]

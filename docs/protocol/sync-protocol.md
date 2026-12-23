@@ -53,7 +53,7 @@ Every frame is `{ "t": "<type>", … }`. `cid` is a client-chosen id that correl
 |---|---|---|
 | `snapshot` | `list, epoch, covers_seq, msg` | Sent first in catch-up if one exists with `covers_seq > since`. |
 | `update` | `list, seq, msg` | Catch-up or live. `msg` is `{header, nonce, ct, sig}` exactly as the author sent them. |
-| `synced` | `list, head` | Catch-up for this list is complete; `head` is the highest `seq` sent. |
+| `synced` | `list, head, [since_sig]` | Catch-up for this list is complete; `head` is the highest `seq` sent, or the client's `since` if there was nothing. `since_sig` is the `sig` of the list's update stored at the client's `since`, `""` if there is none; left out when `since` is 0. |
 | `ack` | `cid, seq` | The client's update/snapshot was persisted. |
 | `error` | `cid?, code, detail?` | §5. With `cid`, it applies to that frame only. |
 | `group` | `group, head_seq` | A list was created, its membership log grew, or it was deleted. Sent live to members and at connect for every list. The client fetches the log over HTTP and re-verifies. |
@@ -66,13 +66,23 @@ Every frame is `{ "t": "<type>", … }`. `cid` is a client-chosen id that correl
 
 **Catch-up** on `sub`, per list:
 
-1. If a snapshot has `covers_seq > since`, send it, then every `update` with `seq > covers_seq`.
+1. If a snapshot has `covers_seq > since`, send it, then every `update` with `seq ≥ covers_seq`: the last one it covers goes along so the client has the `sig` to its new `since`.
 2. Otherwise send every `update` with `seq > since`.
 3. Send `synced`.
 
 Live updates arriving during catch-up are held and delivered after it, in order, without gaps. A snapshot is merged **with** local state, never instead of it.
 
-**Outbox.** Every locally produced encrypted update is written to the local cache with its `cid` before sending, and removed on `ack`. On reconnect or after `stale-epoch`, unacknowledged items are resent, re-encrypted under the current epoch if needed. The editor never blocks on the network.
+**A server that went back.** A server restored from a backup has lost updates and gives their numbers to new ones, so `since` alone can't show it. The client therefore stores the `sig` of the update at `since` together with `since`, in one transaction, and compares it with `since_sig`. If they differ, or `since_sig` is `""`, the client:
+
+1. saves its whole document locally, in place of the content it stored by number, and sets `since` to 0, in one transaction;
+2. subscribes again from 0 and merges what the server has;
+3. queues, as its own updates under the current epoch, exactly what its document has and the server's lacks, before it moves `since`.
+
+It does this at once the first time. If the server still doesn't match, it waits a minute before the next time, then twice as long each time up to an hour, across reconnects, until the server matches. In between, the list syncs as usual. A client without a stored `sig` takes `since_sig` as its own, unless it is `""`. When `since_sig` is missing, there is no check.
+
+The check is there to repair, not to trust: a server that lies about `since_sig` causes a repeated catch-up, never lost content. What a device sends back is signed by that device's user, as every update is.
+
+**Outbox.** Every locally produced encrypted update is written to the local cache with its `cid` before sending, and removed on `ack`. On reconnect or after `stale-epoch`, unacknowledged items are resent, re-encrypted under the current epoch if needed. An update larger than a frame is split into several, which merge to the same. One refused as `forbidden` stays in the outbox until the client drops the list, since the server may only have lost it. The editor never blocks on the network.
 
 **Live delivery.** After `synced`, each new `update` is pushed in `seq` order to every subscriber except the author.
 

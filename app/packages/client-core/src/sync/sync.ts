@@ -18,7 +18,8 @@ import { toBase64url } from '../base64url.js';
 import { logReason } from '../log-reason.js';
 import { joinInvite, type OpenedInvite } from '../invite/join.js';
 import type { ListId, ListState, OpenedContent } from '../platform/vault.js';
-import { announceList, catchUp, deleteList, newList, refreshLists } from './logs.js';
+import { splitUpdate } from './split.js';
+import { announceList, catchUp, deletedByUs, deleteList, newList, refreshLists } from './logs.js';
 import { leaveList, rotateIfDue, rotationDue } from './members.js';
 import { ContentStore, fromWire, toWire, type OutboxItem, type WireEntry, type WireMsg } from './store.js';
 
@@ -36,6 +37,8 @@ export interface SyncOptions {
   headRefreshMs?: number;
   /** How long a background wake may take to catch up (`wake`). */
   wakeMs?: number;
+  /** Sync §4: the wait before a list is read from the start a second time; doubles up to 60 times this. */
+  rereadMs?: number;
   /** Where to report what the engine does. Goes to a file on the device: events, counts and `logReason`s, never content. */
   log?: (message: string) => void;
 }
@@ -47,7 +50,7 @@ const REMOTE = Symbol('remote');
 type Frame =
   | { t: 'snapshot'; list: ListId; epoch: number; covers_seq: number; msg: WireMsg }
   | { t: 'update'; list: ListId; seq: number; msg: WireMsg }
-  | { t: 'synced'; list: ListId; head: number }
+  | { t: 'synced'; list: ListId; head: number; since_sig?: string }
   | { t: 'ack'; cid: string; seq: number }
   | { t: 'error'; cid?: string; code: string; detail?: string }
   | { t: 'group'; group: ListId; head_seq: number }
@@ -70,8 +73,21 @@ class Replica {
   snapshotTimer: ReturnType<typeof setTimeout> | undefined;
   /** False until the stored content opened (the vault may need the log from the server first). */
   loaded = false;
+  /** Our own list the server no longer has: not subscribed, nothing sent. The user is asked once `doc.lost`. */
+  lost = false;
+  /** Reading from the start (`startOver`): once caught up, what the server lacks goes to it. */
+  rereading = false;
+  /** When a server that doesn't match may be read again, and the wait before that (`rereadMs`). */
+  rereadAt = 0;
+  rereadWait = 0;
+  rereadTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly list: ListId) {}
+
+  stopTimers(): void {
+    clearTimeout(this.snapshotTimer);
+    clearTimeout(this.rereadTimer);
+  }
 
   apply(opened: OpenedContent[]): void {
     this.doc.doc.transact(() => {
@@ -91,6 +107,7 @@ const DEFAULTS = {
   backoff: { firstMs: 1000, maxMs: 30_000, jitterMs: 1000 },
   headRefreshMs: 60 * 60 * 1000,
   wakeMs: 20_000,
+  rereadMs: 60_000,
   log: () => undefined,
 } satisfies Required<SyncOptions>;
 
@@ -221,7 +238,8 @@ export class Sync {
     clearTimeout(this.reconnectTimer);
     clearInterval(this.refreshTimer);
     for (const off of this.unhook.splice(0)) off();
-    for (const r of this.replicas.values()) clearTimeout(r.snapshotTimer);
+    for (const r of this.replicas.values()) r.stopTimers();
+    clearTimeout(this.rereadBatch);
     this.socket?.close();
     this.socket = null;
     await this.queue;
@@ -318,7 +336,7 @@ export class Sync {
         this.inflight.size > 0 ||
         this.waiting.length > 0 ||
         [...this.replicas.values()].some((r) => r.catchingUp || r.local.length > 0) ||
-        (await this.store.outbox()).length > 0;
+        (await this.store.outbox()).some((i) => this.replicas.get(i.list)?.lost !== true);
       // Something queued meanwhile (a connect that just came up subscribes on the queue): look again.
       if (!busy && queue === this.queue) return;
       if (Date.now() > end) {
@@ -403,12 +421,13 @@ export class Sync {
     r.since = c.since;
     r.snapshotCovers = Math.max(0, ...c.snapshots.map((s) => s.coversSeq));
     r.counted(c.updates.filter((u) => u.seq > r.snapshotCovers));
+    r.rereading = c.since === 0 && c.snapshots.some((s) => s.coversSeq === 0);
     r.loaded = true;
   }
 
   private async forget(list: ListId): Promise<void> {
     const r = this.replicas.get(list);
-    if (r !== undefined) clearTimeout(r.snapshotTimer);
+    r?.stopTimers();
     this.replicas.delete(list);
     this.unannounced.delete(list);
     for (const [cid, item] of this.inflight) if (item.list === list) this.inflight.delete(cid);
@@ -473,7 +492,14 @@ export class Sync {
     const { listed, states } = await refreshLists(this.account, (list, e) =>
       this.opts.log(`sync: refreshing ${list} failed: ${logReason(e)}`),
     );
+    const back: Replica[] = [];
     for (const list of [...this.replicas.keys()]) {
+      const r = this.replicas.get(list)!;
+      if (listed.has(list) && r.lost) {
+        r.lost = false;
+        r.doc.setLost(false);
+        back.push(r);
+      }
       if (listed.has(list) || this.unannounced.has(list)) continue;
       const left = this.leaving.has(list);
       const name = this.replicas.get(list)?.doc.name ?? '';
@@ -481,9 +507,13 @@ export class Sync {
         (s) => toBase64url(s.owner.signPub),
         () => null,
       );
+      const inbox = list === this.account.inbox;
+      const ours = inbox || owner === toBase64url(this.account.identity.signPub);
+      // Ours only goes when we deleted it: the server may have lost it, or say so (E2EE §8.5).
+      if (!left && ours && !(await this.weDeleted(r, inbox))) continue;
       await this.forget(list);
       // Someone else's list: deleted, or we were removed; which is not for us to know. Our own just goes.
-      if (!left && owner !== null && owner !== toBase64url(this.account.identity.signPub)) this.account.lostAccess(list, name);
+      if (!left && owner !== null && !ours) this.account.lostAccess(list, name);
     }
     const fresh: Replica[] = [];
     for (const s of states) {
@@ -496,10 +526,28 @@ export class Sync {
         fresh.push(r);
       }
     }
-    this.subscribe(fresh);
+    this.subscribe([...back, ...fresh]); // one frame: the server limits them
+    for (const r of back) for (const item of await this.store.outbox(r.list)) this.send(item);
     await this.rotateDue(states);
     // Membership may have changed without the set of lists changing.
     this.changed(null);
+  }
+
+  /** Our list isn't on the server: whether another device of ours deleted it. If not, it is kept, and the user asked. */
+  private async weDeleted(r: Replica, inbox: boolean): Promise<boolean> {
+    if (inbox && !r.lost) this.account.inboxLost();
+    r.lost = true;
+    // Its refused `sub` gets no `synced`, which `settled` would wait for.
+    r.catchingUp = r.synced = false;
+    if (inbox || r.doc.lost) return false; // the Inbox stays usable, its changes wait in the outbox
+    try {
+      if (await deletedByUs(this.account, r.list)) return true;
+    } catch (e) {
+      this.opts.log(`sync: asking whether ${r.list} was deleted failed: ${logReason(e)}`);
+      return false; // no answer: again at the next reconcile
+    }
+    r.doc.setLost(true);
+    return false;
   }
 
   /** After a leave, a revoked link or an unused one that expired, someone outside may hold the key (E2EE §6.1, §8.2). */
@@ -646,7 +694,7 @@ export class Sync {
   }
 
   private subscribe(all: Replica[]): void {
-    const replicas = all.filter((r) => !this.unannounced.has(r.list));
+    const replicas = all.filter((r) => !this.unannounced.has(r.list) && !r.lost);
     if (this.socket === null || replicas.length === 0) return;
     for (const r of replicas) {
       r.catchingUp = true;
@@ -664,10 +712,108 @@ export class Sync {
   private async seal(r: Replica): Promise<void> {
     if (r.local.length === 0 || !this.replicas.has(r.list)) return;
     const update = Y.mergeUpdates(r.local.splice(0));
-    const sealed = await this.account.platform.vault.sealContent(this.account.handle, r.list, 'update', update);
-    const item: OutboxItem = { cid: newCid(), list: r.list, msg: toWire(sealed) };
-    await this.store.queue(item);
-    this.send(item);
+    await this.queueUpdate(r, update);
+  }
+
+  private async queueUpdate(r: Replica, update: Uint8Array): Promise<void> {
+    for (const part of splitUpdate(update, MAX_UPDATE_BYTES)) {
+      const sealed = await this.account.platform.vault.sealContent(this.account.handle, r.list, 'update', part);
+      const item: OutboxItem = { cid: newCid(), list: r.list, msg: toWire(sealed) };
+      await this.store.queue(item);
+      this.send(item);
+    }
+  }
+
+  // --- the server lost something ----------------------------------------
+
+  /**
+   * "Keep", for a list that is `ListDoc.lost`. One that was never shared
+   * goes back to the server as it is, under its own id, so two devices
+   * can't make two of it; the server wouldn't take a longer log again, so
+   * any other becomes a new private list. Returns the id it has now.
+   */
+  async keep(list: ListId): Promise<ListId> {
+    const old = this.replicas.get(list);
+    if (old === undefined || !old.lost) return list;
+    const genesis = await this.account.platform.vault.loneGenesis(this.account.handle, list);
+    if (genesis === null) {
+      const id = await this.createList(''); // the name is text in the document, and comes with it
+      const copy = this.replicas.get(id)!;
+      Y.applyUpdate(copy.doc.doc, Y.encodeStateAsUpdate(old.doc.doc));
+      await this.run(async () => {
+        await this.seal(copy);
+        await this.forget(list);
+      });
+      return id;
+    }
+    await this.run(async () => {
+      if (!old.lost) return; // another device was first
+      const wire = { entry: toBase64url(genesis.raw), sig: toBase64url(genesis.sig) };
+      await this.startOver(old, wire);
+      this.unannounced.set(list, wire);
+      old.lost = false;
+      old.doc.setLost(false);
+      await this.announce();
+    });
+    return list;
+  }
+
+  /** "Delete": from this device only. */
+  async discard(list: ListId): Promise<void> {
+    await this.run(() => this.forget(list));
+  }
+
+  /** Keeps our whole state under number 0 and moves the cursor to the start. */
+  private async startOver(r: Replica, genesis?: WireEntry): Promise<void> {
+    await this.seal(r);
+    const sealed = await this.account.platform.vault.sealContent(this.account.handle, r.list, { snapshot: { coversSeq: 0 } }, Y.encodeStateAsUpdate(r.doc.doc));
+    await this.store.startOver(r.list, toWire(sealed), genesis);
+    r.since = r.snapshotCovers = 0;
+    r.sinceSnapshot = { updates: 0, bytes: 0 };
+    r.rereading = true;
+  }
+
+  /** Lists to subscribe again from the start. */
+  private readonly rereads = new Set<Replica>();
+  private rereadBatch: ReturnType<typeof setTimeout> | undefined;
+
+  /** The server isn't where we left it: read it again, now or, if that was tried lately, later. */
+  private async wentBack(r: Replica): Promise<void> {
+    const now = Date.now();
+    clearTimeout(r.rereadTimer);
+    if (now < r.rereadAt) {
+      r.rereadTimer = setTimeout(() => this.subscribe([r]), r.rereadAt - now);
+      return;
+    }
+    r.rereadWait = Math.min(r.rereadWait === 0 ? this.opts.rereadMs : r.rereadWait * 2, this.opts.rereadMs * 60);
+    r.rereadAt = now + r.rereadWait;
+    this.opts.log(`sync: the server went back in ${r.list}, reading it again`);
+    await this.startOver(r);
+    // Frames until the new catch-up are held and dropped. One `sub` for all lists: the server limits those frames.
+    r.catchingUp = true;
+    r.synced = false;
+    r.held = { updates: [] };
+    this.rereads.add(r);
+    clearTimeout(this.rereadBatch);
+    this.rereadBatch = setTimeout(() => {
+      const all = [...this.rereads];
+      this.rereads.clear();
+      this.subscribe(all);
+    }, 100);
+  }
+
+  /** After reading everything again: what we have and the server lacks, and only that. */
+  private async sendMissing(r: Replica, served: OpenedContent[]): Promise<void> {
+    if (r.doc.updateNeeded) return;
+    const theirs = new Y.Doc();
+    const waiting = await this.store.outbox(r.list);
+    const mine = await this.account.platform.vault.openContents(this.account.handle, r.list, waiting.map((i) => fromWire(i.msg)));
+    for (const o of [...served, ...mine]) if ('body' in o) Y.applyUpdate(theirs, o.body);
+    const missing: Uint8Array[] = [];
+    theirs.on('update', (u: Uint8Array) => missing.push(u));
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(r.doc.doc));
+    theirs.destroy();
+    if (missing.length > 0) await this.queueUpdate(r, Y.mergeUpdates(missing));
   }
 
   /**
@@ -675,7 +821,7 @@ export class Sync {
    * the server's rate limits (Sync §6), and in a burst by its flood guard, whose refusal names no write to retry.
    */
   private send(item: OutboxItem & { coversSeq?: number }): void {
-    if (this.socket === null || this.unannounced.has(item.list)) return;
+    if (this.socket === null || this.unannounced.has(item.list) || this.replicas.get(item.list)?.lost) return;
     if (this.inflight.size >= MAX_INFLIGHT) return void this.waiting.push(item);
     this.inflight.set(item.cid, item);
     this.socket.send(writeFrame(item));
@@ -718,7 +864,7 @@ export class Sync {
       }
       case 'update': {
         const r = this.replicas.get(f.list);
-        if (r === undefined || f.seq <= r.since) return;
+        if (r === undefined || (f.seq <= r.since && !r.catchingUp)) return;
         if (r.catchingUp) r.held.updates.push({ seq: f.seq, msg: f.msg });
         else await this.live(r, f.seq, f.msg);
         return;
@@ -729,7 +875,7 @@ export class Sync {
           this.opts.log(
             `sync: ${f.list} caught up to ${f.head}: ${r.held.updates.length} updates${r.held.snapshot ? ', a snapshot' : ''}`,
           );
-          await this.caughtUp(r, f.head);
+          await this.caughtUp(r, f.head, f.since_sig);
         }
         return;
       }
@@ -751,16 +897,33 @@ export class Sync {
   }
 
   /** Catch-up is complete: open everything it brought in one batch (Sync §4). */
-  private async caughtUp(r: Replica, head: number): Promise<void> {
+  private async caughtUp(r: Replica, head: number, sinceSig?: string): Promise<void> {
+    if (this.rereads.has(r)) return;
+    if (sinceSig !== undefined && r.since > 0) {
+      const ours = await this.store.cursorSig(r.list);
+      // Without a stored sig (an older app or server moved the cursor) only an empty answer tells.
+      if (sinceSig === '' || (ours !== undefined && ours !== sinceSig)) {
+        const later = Date.now() < r.rereadAt;
+        await this.wentBack(r);
+        if (!later) return;
+      } else {
+        if (ours === undefined) await this.store.setCursorSig(r.list, sinceSig);
+        r.rereadWait = r.rereadAt = 0;
+      }
+    }
     const { snapshot, updates } = r.held;
     r.held = { updates: [] };
     r.catchingUp = false;
     r.synced = true;
     const fresh = updates.filter((u) => u.seq > r.since);
     const msgs = [...(snapshot === undefined ? [] : [snapshot.msg]), ...fresh.map((u) => u.msg)];
-    if (msgs.length > 0) r.apply(await this.open(r.list, msgs));
+    const opened = msgs.length > 0 ? await this.open(r.list, msgs) : [];
+    r.apply(opened);
     const since = Math.max(r.since, head);
-    await this.store.delivered(r.list, since, fresh, snapshot);
+    // Before the cursor moves: cut off in between, the list is read from the start again and nothing is missed.
+    if (r.rereading) await this.sendMissing(r, opened);
+    r.rereading = false;
+    await this.store.delivered(r.list, since, updates.find((u) => u.seq === since)?.msg.sig, fresh, snapshot);
     r.since = since;
     if (snapshot !== undefined && snapshot.coversSeq > r.snapshotCovers) {
       r.snapshotCovers = snapshot.coversSeq;
@@ -783,7 +946,7 @@ export class Sync {
         this.reconcileSoon();
       }
     }
-    await this.store.delivered(r.list, seq, [{ seq, msg }]);
+    await this.store.delivered(r.list, seq, msg.sig, [{ seq, msg }]);
     r.since = seq;
     r.counted([{ msg }]);
     this.maybeSnapshot(r);
@@ -863,8 +1026,8 @@ export class Sync {
       case 'stale-epoch':
         return this.reseal(item.list);
       case 'forbidden':
-        // Not a member any more, the list is gone, or our identity changed: the write can never land.
-        await this.store.dropOutbox(item);
+        // Not a member any more, or the list is gone. The write stays in the outbox, as the server may only have lost
+        // the list; it goes when the list is forgotten.
         this.reconcileSoon();
         return;
       default:
@@ -898,6 +1061,9 @@ export class Sync {
 
 /** Writes in flight at once on a socket, well under the server's per-socket limits (Sync §6). */
 const MAX_INFLIGHT = 20;
+
+/** Of plaintext: base64 and the header must fit a 512 KiB frame (Sync §6). */
+const MAX_UPDATE_BYTES = 350 * 1024;
 
 function writeFrame(item: OutboxItem & { coversSeq?: number }): Record<string, unknown> {
   return { t: item.coversSeq === undefined ? 'update' : 'snapshot', cid: item.cid, ...item.msg };

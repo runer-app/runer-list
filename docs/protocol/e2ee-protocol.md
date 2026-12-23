@@ -391,6 +391,24 @@ The server then deletes the account at once, in one step with its owned lists: t
 
 **The keys afterwards.** With the row gone the server no longer knows the keys, so they could sign up again. Only the holder of the private keys can do that (a sign-up is signed by both the auth key and the identity key), the app never does (it always signs up with fresh keys; a device whose login is refused stops and asks the user), and it gives back no list: the account left every log, and getting back in takes a new `add` or `join` like anyone else's. The server keeps no record of deleted keys, which would be exactly the identifying data deletion removes.
 
+## 8.5 Deleting a list
+
+Only the owner deletes a list, at once and for everyone. The log goes with it, so a deletion can't be a log entry. To a device, a list the owner deleted and a list the server lost (or says it lost) look the same. The owner's app therefore signs the deletion:
+
+```text
+message = "runer/v1/delete-list" ‖ 0x00 ‖ list_id(32 raw bytes)
+sig     = Ed25519(owner's identity key, message)      (64 bytes)
+```
+
+- **Deleting.** The app sends `sig` with the deletion. The server checks it against the caller's identity key and deletes nothing if it fails. It deletes the list and stores `sig` in one transaction. What it keeps is the list id, the account id, `sig` and an order number, for the newest 1000 deletions of an account, until the account is deleted.
+- **On the owner's other devices.** When the server no longer lists a list this account owns, the device asks for `sig` and checks it against the owner's key in its own verified log. Only if it verifies does the list go, without a question. With no signature, or one that doesn't verify, the device keeps the list read-only and asks the user whether to keep or delete it. If the server can't be asked, the device keeps the list and tries again later.
+- **The Inbox** can't be deleted: the app never signs for it, and never removes it because the server doesn't list it. It stays usable, and changes to it wait on the device.
+- **Other people's lists** go when the server stops listing them. A member can't tell a deletion from their own removal, which the server doesn't explain (§4.4).
+
+A server can withhold the signature, which costs the user a question. It can't make a device drop its own list by leaving it out, nor with a signature for another list or by another key. The signature says nothing about when: a list its owner once deleted stays deleted.
+
+**Keeping a list** the server lost: a list whose log holds only its `create` entry goes back with that same entry, so it has the same id on every device. The server wouldn't accept a longer log again (an invite in it may have expired), so such a list becomes a new private list with the same content, and its members have to be invited again.
+
 ---
 
 # 9. Devices, loss and recovery
@@ -403,6 +421,7 @@ The server then deletes the account at once, in one step with its owned lists: t
 | Someone else signed in with a leaked key | The notice on the user's devices; change account key (§9.2) | The unknown device's session ends and it can't log in again. |
 | Lost the paper key, still logged in | Settings → Show account key | Nothing lost |
 | Lost a device, or it was stolen, or the key leaked | Change account key (§9.2) | Its session ends and it can't log in again. Other devices sign in with the new key. |
+| The server went back to a backup | Nothing, or answer whether to keep a list made after it (§8.5) | Every device sends back what the server lacks ([Sync §4](./sync-protocol.md#4-catch-up-and-the-outbox)). Limits in §12 |
 | Lost the Account Key **and** every device | New account; list owners re-invite it | Shared lists restored; personal lists lost |
 
 ## 9.2 Change account key
@@ -445,7 +464,7 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 
 - **Labels** all start with `runer/v1/`. The prefix is fixed: changing it changes every derived key and signed message.
 - **HKDF:** SHA-256, empty salt, `info` = the label bytes alone, 32-byte output (the invite id takes 16).
-- **Other labelled inputs** (HPKE info, safety code, invite ADs, the join message): `label ‖ 0x00 ‖ fields`, with fixed-width raw fields (keys, hashes, list ids as 32 raw bytes) and integers as `uint64be`. Only a variable-length field gets a length prefix: the login URL's `uint16be` (§3.4).
+- **Other labelled inputs** (HPKE info, safety code, invite ADs, the join message, the list deletion): `label ‖ 0x00 ‖ fields`, with fixed-width raw fields (keys, hashes, list ids as 32 raw bytes) and integers as `uint64be`. Only a variable-length field gets a length prefix: the login URL's `uint16be` (§3.4).
 - **AES-256-GCM** values with a random nonce are stored as `nonce(12) ‖ ciphertext ‖ tag`; where the nonce travels separately (§7) or is fixed (`key_chain`), just `ciphertext ‖ tag`.
 - **Vectors** use lowercase hex for all bytes.
 
@@ -464,6 +483,7 @@ Covered by the vectors in `protocol/vectors/*.json` (made from fixed seeds, chec
 - Log verification and compare-and-swap append (§4.3).
 - Membership check on every read, subscribe and write; current-epoch check on writes.
 - Socket close and access denial on removal.
+- A list's signed deletion (§8.5): checked before anything is deleted, given only to the account that made it.
 - The Inbox: created with the account; not deletable; no `add` or `invite` on it.
 - Invites: owner-only, single-use, ≤ 7-day expiry, revocable, rate-limited joins; a link invite's package stops being served once its log invite closes.
 - Rate limits, size limits and proof-of-work ([Self-hosting](../self-hosting.md#limits-at-a-glance)).
@@ -479,6 +499,7 @@ The schema is `internal/store/migrations/` (`0001_schema.sql` plus later changes
 |---|---|---|
 | Per-device keys | A stolen unlocked device equals permanent identity compromise | Revoking one device without re-invites |
 | App lock (biometric before keychain release) | Local keys protected only by OS login | Keeping the account key unreadable on an unlocked device |
+| Undoing membership or account key changes a restored server lost | After a restore, a device keeps the newer log it verified and warns (§4.4). A list whose key changed after the backup can't be written to. If the account key changed after it, devices are signed out, and signing in again starts that device from what the server has | Restoring a server from a backup |
 | Key transparency / gossip of log heads | Forks detected only when split members' updates meet | High-risk users |
 
 **Why not MLS?** MLS gives per-message forward secrecy and deliberately hides history from new members. Shared lists need the opposite: new members must read everything. With small groups, an epoch rotation is a handful of HPKE wraps; signed logs with epoch keys give the same removal guarantee with far less machinery.

@@ -7,6 +7,7 @@ use super::{Account, Key, PublicId, Vault, VaultError, VerifiedLog, key_name, no
 use crate::log::{LogState, MAX_INVITE_LIFETIME_MS, Role, SignedEntry, WireEntry, WireEnvelope};
 use runer_crypto::AgreePub;
 use runer_crypto::account::Identity;
+use runer_crypto::deletion::{sign_deletion, verify_deletion};
 use runer_crypto::encoding::{encode_base64url, encode_hex};
 use runer_crypto::invite::{
     INVITE_ID_LEN, InviteKeys, InvitePackage, PackageKey, PublicIdentity, derive_invite_keys, derive_invite_sign_key,
@@ -111,13 +112,26 @@ impl Account {
             return Err(invalid_state("only the owner can do this"));
         }
         if self.inbox.as_deref() == Some(list) {
-            return Err(invalid_state("the Inbox is never shared"));
+            return Err(invalid_state("the Inbox is never shared or deleted"));
         }
         Ok((id, log))
     }
 }
 
 impl Vault {
+    /// Owner: "this list is deleted" (E2EE §8.5), never for the Inbox.
+    pub fn sign_list_deletion(&self, account: &str, list: &str) -> Result<Vec<u8>, VaultError> {
+        let (id, log) = self.account(account)?.owner_of(list)?;
+        Ok(sign_deletion(&id.sign, &log.state.list_id).map_err(crypto)?.to_vec())
+    }
+
+    /// True only if the owner in our verified log signed this list's deletion.
+    pub fn check_list_deletion(&self, account: &str, list: &str, sig: &[u8]) -> Result<bool, VaultError> {
+        let log = self.account(account)?.list(list)?;
+        let owner = log.state.members.iter().find(|(_, m)| m.role == Role::Owner);
+        Ok(owner.is_some_and(|(key, _)| verify_deletion(key, &log.state.list_id, sig)))
+    }
+
     /// Owner: adds someone from a verified log of any of our lists, with an
     /// envelope of the current key to the agreement key that log admitted
     /// them with (E2EE §6.3). Never from a key the server names.

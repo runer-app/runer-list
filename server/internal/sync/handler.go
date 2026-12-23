@@ -330,7 +330,16 @@ func (h *Handler) subscribeOne(ctx context.Context, conn *Conn, l subList) {
 		}
 		return
 	}
-	_ = conn.send(ctx, map[string]any{"t": "synced", "list": l.List, "head": head})
+	synced := map[string]any{"t": "synced", "list": l.List, "head": head}
+	if l.Since > 0 {
+		if sig, err := h.updates.SigAt(ctx, l.List, l.Since); err != nil {
+			// Left out, so the client doesn't check this time.
+			slog.Warn("reading the update at a client's cursor failed", "error", err)
+		} else {
+			synced["since_sig"] = sig
+		}
+	}
+	_ = conn.send(ctx, synced)
 	_ = conn.finishCatchUp(ctx, key, head) // fails only once the conn is closing
 }
 
@@ -338,7 +347,7 @@ func (h *Handler) subscribeOne(ctx context.Context, conn *Conn, l subList) {
 // of catchUpBatch (Sync §4). Returns the last seq sent (or
 // the starting point if nothing newer exists).
 func (h *Handler) catchUp(ctx context.Context, conn *Conn, l subList) (int64, error) {
-	head := l.Since
+	head, after := l.Since, l.Since
 	snap, err := h.snapshots.Best(ctx, l.List, l.Since)
 	switch {
 	case err == nil:
@@ -348,13 +357,15 @@ func (h *Handler) catchUp(ctx context.Context, conn *Conn, l subList) (int64, er
 		}); err != nil {
 			return 0, err
 		}
-		head = snap.CoversSeq
+		// The last update it covers goes along: the client keeps its sig with
+		// the cursor.
+		head, after = snap.CoversSeq, snap.CoversSeq-1
 	case !errors.Is(err, store.ErrNotFound):
 		return 0, err
 	}
 
 	for {
-		batch, err := h.updates.ListSince(ctx, l.List, head, catchUpBatch)
+		batch, err := h.updates.ListSince(ctx, l.List, after, catchUpBatch)
 		if err != nil {
 			return 0, err
 		}
@@ -362,7 +373,7 @@ func (h *Handler) catchUp(ctx context.Context, conn *Conn, l subList) (int64, er
 			if err := conn.send(ctx, map[string]any{"t": "update", "list": l.List, "seq": u.Seq, "msg": json.RawMessage(u.Msg)}); err != nil {
 				return 0, err
 			}
-			head = u.Seq
+			head, after = u.Seq, u.Seq
 		}
 		if len(batch) < catchUpBatch {
 			return head, nil

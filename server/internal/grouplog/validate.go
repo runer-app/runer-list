@@ -3,6 +3,7 @@ package grouplog
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"maps"
@@ -26,6 +27,20 @@ func JoinProofMessage(listID []byte, subject, subjectAgree []byte) []byte {
 	msg = append(msg, listID...)
 	msg = append(msg, subject...)
 	return append(msg, subjectAgree...)
+}
+
+// DeletionLabel starts the message a list's owner signs to delete it
+// (E2EE §8.5).
+const DeletionLabel = "runer/v1/delete-list"
+
+// VerifyDeletion reports whether sig is ownerPub's signature over the
+// deletion of the list: label ‖ 0x00 ‖ list_id (32 raw bytes).
+func VerifyDeletion(ownerPub []byte, listID string, sig []byte) bool {
+	id, err := hex.DecodeString(listID)
+	if err != nil || len(id) != sha256.Size || len(ownerPub) != ed25519.PublicKeySize {
+		return false
+	}
+	return ed25519.Verify(ownerPub, append([]byte(DeletionLabel+"\x00"), id...), sig)
 }
 
 // InviteState is one link invite as the log left it.

@@ -51,8 +51,12 @@
     background: var(--surface-hover);
   }
   .danger {
-    background: var(--danger);
-    color: var(--accent-text);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    color: var(--danger);
+  }
+  .danger:hover {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
   }
   .primary:disabled {
     background: var(--border);
@@ -61,7 +65,8 @@
   button:disabled {
     cursor: default;
   }
-  .quiet:disabled {
+  .quiet:disabled,
+  .danger:disabled {
     opacity: 0.6;
   }
 </style>

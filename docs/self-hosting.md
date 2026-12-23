@@ -116,7 +116,8 @@ Deleting is immediate. There is no retention window and no way to undo a deletio
 | A list's content: its log, updates and snapshots | Kept while the list exists; old updates aren't trimmed |
 | An account | Kept until it is deleted, however long it is unused |
 | A deleted list (with log, memberships, invites, join requests, updates and snapshots) | At once, for every member |
-| A deleted account | At once, with every list it owns, its sessions and its join requests. Its public keys stay only inside the signed history of lists it had joined and that still exist, where the other members need them to verify what it wrote ([E2EE §8.4](protocol/e2ee-protocol.md#84-deleting-an-account)). |
+| The owner's signed deletion of a list: the list's id, the owner's account id, a signature and an order number, nothing about the list's name, content or members, and no time | With the owner's account; before that only when the account has more than 1000, oldest first. The owner's other devices use it to tell a deleted list from a lost one ([E2EE §8.5](protocol/e2ee-protocol.md#85-deleting-a-list)) |
+| A deleted account | At once, with every list it owns, its signed list deletions, its sessions and its join requests. Its public keys stay only inside the signed history of lists it had joined and that still exist, where the other members need them to verify what it wrote ([E2EE §8.4](protocol/e2ee-protocol.md#84-deleting-an-account)). |
 | Sessions | At once on logout, account key change or account deletion; expired ones by a purge that runs at startup and then every 24 hours |
 
 Each purge logs one `retention purge complete` line with the count. Deleted data stays in your [backups](#backups) for as long as you keep them.
@@ -147,6 +148,14 @@ Delete the old database and **its backups** when you no longer need them: they h
 ## Backups
 
 Everything worth keeping is in PostgreSQL. Back up the database, and test a restore. The server keeps no copy of deleted lists or accounts, so a backup is the only way back from a deletion, and it holds deleted data until you rotate it out. A leaked database dump exposes metadata, never content ([E2EE §1](protocol/e2ee-protocol.md)).
+
+**After a restore,** the devices notice that the server went back and send it what it lacks, so lists end up as the devices last had them. What a restore still changes:
+
+- Whatever no device has any more, or only a device that never connects again, is gone.
+- A list deleted after the backup is back. Its owner can delete it again.
+- A list made after the backup is no longer on the server. Its owner's devices keep it, read-only, and ask whether to keep it or delete it. For the other members of a shared list it is gone, until they are invited again.
+- An account made after the backup doesn't exist, and its devices are signed out.
+- If an account key was changed after the backup, that account's devices are signed out, and signing in again (with the key from before) starts them from what the server has. If members or a list's key changed, that list can't be written to on devices that know the change.
 
 ## Running from source
 

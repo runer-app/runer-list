@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --exclude restore.test.ts && vitest run restore.test.ts"
   },
   "dependencies": {
     "@runer/client-core": "*"

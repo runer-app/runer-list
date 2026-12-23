@@ -376,6 +376,12 @@ fn entry_name(account: &str, list: &str, seq: u64) -> String {
     // 16 digits hold every seq up to 2^53, so key order is seq order.
     format!("log/{account}/{list}/{seq:016}")
 }
+/// A stored log entry; `None` if it doesn't open.
+fn open_entry(cache_key: &[u8], name: &str, sealed: &[u8]) -> Option<SignedEntry> {
+    let p = aes_gcm_open_box(cache_key, sealed, name.as_bytes()).ok().filter(|p| p.len() > SIG_LEN)?;
+    let (raw, sig) = p.split_at(p.len() - SIG_LEN);
+    Some(SignedEntry { raw: raw.to_vec(), sig: sig.to_vec() })
+}
 /// List keys that came from outside the log (a link invite's package), by epoch.
 fn key_prefix(account: &str) -> String {
     format!("key/{account}/")
@@ -506,13 +512,7 @@ impl Vault {
         let mut by_list: Vec<(String, Vec<SignedEntry>)> = Vec::new();
         for (name, sealed) in self.store.scan(&log_prefix(handle)).map_err(storage)? {
             let list = name[log_prefix(handle).len()..].split('/').next().unwrap_or_default().to_owned();
-            let entry = aes_gcm_open_box(&self.cache_key, &sealed, name.as_bytes())
-                .ok()
-                .filter(|p| p.len() > SIG_LEN)
-                .map(|p| {
-                    let (raw, sig) = p.split_at(p.len() - SIG_LEN);
-                    SignedEntry { raw: raw.to_vec(), sig: sig.to_vec() }
-                });
+            let entry = open_entry(&self.cache_key, &name, &sealed);
             match by_list.last_mut() {
                 Some((l, entries)) if *l == list => entries.extend(entry),
                 _ => by_list.push((list, entry.into_iter().collect())),
@@ -873,6 +873,18 @@ impl Vault {
         self.delete_list(account, list)?;
         self.account_mut(account)?.lists.remove(list);
         Ok(())
+    }
+
+    /// The genesis entry of a list whose log holds nothing else, so it can go
+    /// back to a server that lost the list. `None` for a longer log: the
+    /// server wouldn't take all of it again.
+    pub fn lone_genesis(&self, account: &str, list: &str) -> Result<Option<SignedEntry>, VaultError> {
+        if self.log(account, list)?.state.head_seq != 0 {
+            return Ok(None);
+        }
+        let name = entry_name(account, list, 0);
+        let Some(sealed) = self.store.get(&name).map_err(storage)? else { return Ok(None) };
+        Ok(open_entry(&self.cache_key, &name, &sealed))
     }
 
     /// A new list owned by our identity: its genesis entry, with `K_0`

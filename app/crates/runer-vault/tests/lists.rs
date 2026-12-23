@@ -96,3 +96,47 @@ fn forget_list_drops_it() {
     assert_eq!(a.list_state(&acct, &list.id), Err(VaultError::UnknownList));
     assert_eq!(a.check_head(&acct, &list.id, 0, &[0; 32]), Err(VaultError::UnknownList));
 }
+
+#[test]
+fn only_the_owner_signs_a_list_deletion_and_only_theirs_checks() {
+    let (mut a, acct_a, mut b, acct_b) = two_devices();
+    let (one, two) = (a.create_list(&acct_a).unwrap(), a.create_list(&acct_a).unwrap());
+    for l in [&one, &two] {
+        apply(&mut a, &acct_a, &l.id, std::slice::from_ref(&l.entry));
+        apply(&mut b, &acct_b, &l.id, std::slice::from_ref(&l.entry));
+    }
+    let sig = a.sign_list_deletion(&acct_a, &one.id).unwrap();
+    assert!(b.check_list_deletion(&acct_b, &one.id, &sig).unwrap(), "our other device");
+    assert!(!b.check_list_deletion(&acct_b, &two.id, &sig).unwrap(), "another list's");
+    assert!(!b.check_list_deletion(&acct_b, &one.id, &[0; 64]).unwrap(), "forged");
+    assert!(!b.check_list_deletion(&acct_b, &one.id, &[]).unwrap());
+    assert_eq!(b.check_list_deletion(&acct_b, &"00".repeat(32), &sig), Err(VaultError::UnknownList));
+
+    // A member can't: neither sign one, nor pass theirs off as the owner's.
+    let log = LogBuilder::create(Id::new());
+    apply(&mut a, &acct_a, &log.group, &log.entries);
+    assert!(a.sign_list_deletion(&acct_a, &log.group).is_err());
+    assert!(!a.check_list_deletion(&acct_a, &log.group, &sig).unwrap());
+}
+
+#[test]
+fn the_inbox_is_never_signed_away() {
+    let mut v = Vault::new();
+    let s = v.start_sign_up(SERVER);
+    v.confirm_sign_up(&s.account).unwrap();
+    apply(&mut v, &s.account, &s.inbox.id, &[s.inbox.entry]);
+    v.set_inbox(&s.account, &s.inbox.id).unwrap();
+    assert!(matches!(v.sign_list_deletion(&s.account, &s.inbox.id), Err(VaultError::InvalidState(_))));
+}
+
+#[test]
+fn only_a_log_of_one_entry_hands_out_its_genesis() {
+    let (mut a, acct, _, _) = two_devices();
+    let list = a.create_list(&acct).unwrap();
+    assert_eq!(a.lone_genesis(&acct, &list.id), Err(VaultError::UnknownList));
+    apply(&mut a, &acct, &list.id, std::slice::from_ref(&list.entry));
+    assert_eq!(a.lone_genesis(&acct, &list.id).unwrap(), Some(list.entry));
+    let next = a.rotate(&acct, &list.id).unwrap();
+    apply(&mut a, &acct, &list.id, &[next]);
+    assert_eq!(a.lone_genesis(&acct, &list.id).unwrap(), None);
+}

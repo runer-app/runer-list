@@ -196,7 +196,12 @@ func (s *Service) AppendEntry(ctx context.Context, callerAccountID, groupID stri
 // DeleteGroup deletes the list if the caller is still its owner
 // (re-checked inside the delete's transaction), then tells whoever
 // could access it (Sync §3, `group`: "the client's access changed").
-func (s *Service) DeleteGroup(ctx context.Context, groupID, callerAccountID string) error {
+// deletionSig is the owner's signed deletion (E2EE §8.5), nil from an older
+// app; one that doesn't verify deletes nothing.
+func (s *Service) DeleteGroup(ctx context.Context, groupID string, caller store.Account, deletionSig []byte) error {
+	if deletionSig != nil && !VerifyDeletion(caller.IdentitySignPub, groupID, deletionSig) {
+		return ErrInvalidSignature
+	}
 	grp, err := s.groups.Get(ctx, groupID)
 	if err != nil {
 		return err
@@ -205,7 +210,7 @@ func (s *Service) DeleteGroup(ctx context.Context, groupID, callerAccountID stri
 	// from every listing.
 	audience, _ := s.groups.AccessibleAccountIDs(ctx, groupID)
 
-	if err := s.groups.Delete(ctx, groupID, callerAccountID); err != nil {
+	if err := s.groups.Delete(ctx, groupID, caller.ID, deletionSig); err != nil {
 		return err
 	}
 	if s.notifier != nil {

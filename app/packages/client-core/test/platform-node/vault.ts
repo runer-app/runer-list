@@ -73,6 +73,9 @@ interface NativeVault {
   listState(account: string, list: string): NativeListState;
   checkHead(account: string, list: string, seq: number, hash: Uint8Array): string[];
   forgetList(account: string, list: string): void;
+  signListDeletion(account: string, list: string): Uint8Array;
+  checkListDeletion(account: string, list: string, sig: Uint8Array): boolean;
+  loneGenesis(account: string, list: string): SignedEntry | null;
   createList(account: string): NativeNewList;
   rotate(account: string, list: string): SignedEntry;
   addMember(account: string, list: string, signPub: Uint8Array): SignedEntry;
@@ -245,6 +248,18 @@ export class NodeVault implements Vault {
 
   async forgetList(account: AccountHandle, list: ListId) {
     call(() => this.native.forgetList(account, list));
+  }
+
+  async signListDeletion(account: AccountHandle, list: ListId) {
+    return call(() => this.native.signListDeletion(account, list));
+  }
+
+  async checkListDeletion(account: AccountHandle, list: ListId, sig: Uint8Array) {
+    return call(() => this.native.checkListDeletion(account, list, sig));
+  }
+
+  async loneGenesis(account: AccountHandle, list: ListId) {
+    return call(() => this.native.loneGenesis(account, list)) ?? null;
   }
 
   async createList(account: AccountHandle) {

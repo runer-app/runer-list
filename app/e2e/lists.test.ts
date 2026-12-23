@@ -26,7 +26,8 @@ describe('lists and logs (E2EE §4)', () => {
     const { states: [inbox] } = await refreshLists(b);
     expect(inbox!.id).toBe(a.inbox);
     expect(inbox!.owner).toEqual(a.identity);
-    expect((await rejection(deleteList(a, a.inbox))).status).toBe(403);
+    await expect(deleteList(a, a.inbox)).rejects.toMatchObject({ code: 'InvalidState' });
+    expect((await rejection(a.request('DELETE', `/v1/groups/${a.inbox}`))).status).toBe(403);
   });
 
   test('create, then another device verifies the log from genesis and holds the key', async () => {

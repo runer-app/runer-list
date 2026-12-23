@@ -127,6 +127,8 @@ class MemorySocket implements Socket {
 }
 
 export class MemoryServer {
+  /** What is left of deleted lists: the owner's signed deletion and who the owner is. */
+  readonly deletions = new Map<string, { owner: string; sig: string }>();
   readonly groups = new Map<string, Group>();
   readonly sockets = new Set<MemorySocket>();
   /** By `auth_pub`. */
@@ -306,7 +308,11 @@ export class MemoryServer {
         return r;
       }
     }
-    const m = /^\/v1\/groups\/([0-9a-f]{64})(\/log|\/invites)?$/.exec(p);
+    const m = /^\/v1\/groups\/([0-9a-f]{64})(\/log|\/invites|\/deletion)?$/.exec(p);
+    if (m !== null && m[2] === '/deletion') {
+      const d = this.deletions.get(m[1]!);
+      return d?.owner === me.signPub ? ok({ sig: d.sig }) : fail(404, 'not_found');
+    }
     const g = m === null ? undefined : this.groups.get(m[1]!);
     if (m !== null) {
       if (g === undefined || g.deleted || !g.members.has(me.signPub)) return fail(403, 'forbidden');
@@ -320,6 +326,7 @@ export class MemoryServer {
       if (method === 'DELETE' && m[2] === undefined) {
         if (id === me.inbox) return fail(403, 'forbidden');
         g.deleted = true;
+        if (body?.sig !== undefined) this.deletions.set(id, { owner: me.signPub, sig: body.sig });
         this.notify(id);
         return ok({ deleted: true });
       }
@@ -382,11 +389,12 @@ export class MemoryServer {
           s.push({ t: 'snapshot', list, epoch: g.snapshot.epoch, covers_seq: g.snapshot.covers_seq, msg: g.snapshot.msg });
           head = g.snapshot.covers_seq;
         }
-        for (const u of g.updates.filter((u) => u.seq > head)) {
+        for (const u of g.updates.filter((u) => u.seq > since && u.seq >= head)) {
           s.push({ t: 'update', list, seq: u.seq, msg: u.msg });
           head = u.seq;
         }
-        s.push({ t: 'synced', list, head });
+        const at = g.updates.find((u) => u.seq === since)?.msg as { sig: string } | undefined;
+        s.push({ t: 'synced', list, head, ...(since > 0 ? { since_sig: at?.sig ?? '' } : {}) });
       }
       return;
     }

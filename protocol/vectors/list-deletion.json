@@ -1,0 +1,8 @@
+{
+  "description": "sig = Ed25519(owner's identity key, message); message = label ‖ 0x00 ‖ list_id(32 raw bytes). E2EE §8.5.",
+  "label": "runer/v1/delete-list",
+  "list_id": "b22bbf1c4c68938d8d3ef3e222486b2655434f343bffadcbb2ea1feeaedd987d",
+  "owner_sign_pub": "5104b525b00d9fca379573429a6181edf5330e8cb219ae53e4f01bc6b5c21e4a",
+  "message": "72756e65722f76312f64656c6574652d6c69737400b22bbf1c4c68938d8d3ef3e222486b2655434f343bffadcbb2ea1feeaedd987d",
+  "sig": "144af29135e4d57eb119ab4c2003b3f4d7d057d5dae2686bd20f7f402384ad42dac91e73b406c5ed8916c80c5ea80e1405fb44448d2c171798b61769a1356407"
+}

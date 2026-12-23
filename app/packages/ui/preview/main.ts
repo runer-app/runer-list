@@ -123,12 +123,15 @@ function recompute() {
       role: 'owner',
       members: members.get(l.id)!,
       shared: members.get(l.id)!.length > 1,
+      lost: l.lost === true,
       names: l.people ?? {},
     })),
   );
 }
 const watch = (id: string) => docs.get(id)!.readable(id).subscribe(recompute);
 for (const id of docs.keys()) watch(id);
+// `?lost=ideas` (or `trip`, a shared list) asks whether to keep a list the server lost.
+docs.get(params.get('lost') ?? '')?.setLost(true);
 
 const inert = async () => undefined;
 
@@ -156,6 +159,14 @@ function handle(id: string): ListHandle {
     remove: (i) => d.remove(i),
     moveToList: (i, target, index) => moveItem(d, docs.get(target)!, i, index),
     delete: async () => {
+      docs.delete(id);
+      recompute();
+    },
+    keep: async () => {
+      d.setLost(false);
+      return id;
+    },
+    discard: async () => {
       docs.delete(id);
       recompute();
     },

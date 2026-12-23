@@ -221,6 +221,12 @@ export interface Vault {
   listState(account: AccountHandle, list: ListId): Promise<ListState>;
   /** Sign-in: accepts `list` as the account's Inbox (as the server names it) only if its verified log shows a list we own alone. */
   setInbox(account: AccountHandle, list: ListId): Promise<void>;
+  /** Owner: our signature over "this list is deleted" (E2EE §8.5), for our other devices. Refused for the Inbox. */
+  signListDeletion(account: AccountHandle, list: ListId): Promise<Uint8Array>;
+  /** Whether the owner, by the list's verified log, signed its deletion. */
+  checkListDeletion(account: AccountHandle, list: ListId, sig: Uint8Array): Promise<boolean>;
+  /** The genesis entry of a list whose log holds nothing else, to put it back on a server that lost it; `null` for a longer log. */
+  loneGenesis(account: AccountHandle, list: ListId): Promise<SignedEntry | null>;
   /** Drops a list we left, were removed from, or that was deleted. */
   forgetList(account: AccountHandle, list: ListId): Promise<void>;
   /** Owner: add someone from a verified log of any of our lists (E2EE §6.3). */

@@ -39,4 +39,4 @@ SERVER=$!
 for _ in $(seq 60); do curl -sf "$URL/healthz" >/dev/null && break; sleep 0.5; done
 curl -sf "$URL/healthz" >/dev/null || { cat "$WORK/server.log"; exit 1; }
 
-RUNER_E2E_SERVER="$URL" npm run test:e2e --prefix app
+RUNER_E2E_SERVER="$URL" RUNER_E2E_DB="$DB" npm run test:e2e --prefix app

@@ -73,6 +73,7 @@ export class ListDoc {
   private readonly meta: Y.Map<unknown>;
   private newerLog = false;
   private refusedForRoom = false;
+  private lostByServer = false;
   private readonly lockListeners = new Set<() => void>();
   private readonly newId: () => string;
   private readonly today: () => string;
@@ -110,15 +111,26 @@ export class ListDoc {
     return this.refusedForRoom;
   }
 
+  /** The server no longer has our list and nothing says we deleted it: read-only until the user keeps or deletes it. */
+  get lost(): boolean {
+    return this.lostByServer;
+  }
+
+  setLost(lost: boolean): void {
+    if (this.lostByServer === lost) return;
+    this.lostByServer = lost;
+    for (const fn of [...this.lockListeners]) fn();
+  }
+
   setNoRoom(locked: boolean): void {
     if (this.refusedForRoom === locked) return;
     this.refusedForRoom = locked;
     for (const fn of [...this.lockListeners]) fn();
   }
 
-  /** No write lands: the app is too old for the list, or the list is waiting for room. */
+  /** No write lands: the app is too old for the list, the list is waiting for room, or the server lost it. */
   private get readOnly(): boolean {
-    return this.updateNeeded !== undefined || this.refusedForRoom;
+    return this.updateNeeded !== undefined || this.refusedForRoom || this.lostByServer;
   }
 
   /** The list's log has an entry a newer app made (E2EE §4.5): it stays read-only until this app updates. */
@@ -182,6 +194,7 @@ export class ListDoc {
       people: this.people(),
       ...(update ? { updateNeeded: update } : {}),
       ...(this.refusedForRoom ? { noRoom: true } : {}),
+      ...(this.lostByServer ? { lost: true } : {}),
     };
   }
 

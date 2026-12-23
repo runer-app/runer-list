@@ -60,6 +60,27 @@ describe('the app', () => {
     expect(screen.queryByRole('button', { name: 'Minimize' })).toBeNull();
   });
 
+  test('a list the server lost: put off, asked again when opened, then kept', async () => {
+    const server = new MemoryServer();
+    const p = createMemoryPlatform({ transport: server.transport() });
+    const { core } = await ClientCore.signUp(p, SERVER, '', OPTS);
+    const id = await core.createList('Recipes');
+    core.list(id).addTask('Soup');
+    await core.stop();
+    server.groups.delete(id);
+    render(App, { shell: shellOn(p) });
+
+    let ask = await screen.findByRole('alertdialog', { name: 'The server no longer has “Recipes”' });
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /Recipes/ }));
+    ask = await screen.findByRole('alertdialog');
+    await fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(server.groups.get(id)?.updates.length).toBeGreaterThan(0));
+    expect(screen.getByRole('heading', { name: 'Recipes' })).toBeTruthy();
+  });
+
   test('a downloaded update offers "Restart to update"; an install that fails says so', async () => {
     const p = createMemoryPlatform({ transport: new MemoryServer().transport() });
     await (await ClientCore.signUp(p, SERVER, '', OPTS)).core.stop();

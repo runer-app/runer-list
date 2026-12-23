@@ -403,6 +403,29 @@ func TestLinkInvite(t *testing.T) {
 	require.True(t, ed25519.Verify(invitePub, l.JoinMessage, l.JoinProof))
 }
 
+func TestListDeletion(t *testing.T) {
+	var v struct {
+		Label   string
+		ListID  hexBytes `json:"list_id"`
+		Owner   hexBytes `json:"owner_sign_pub"`
+		Message hexBytes
+		Sig     hexBytes
+	}
+	load(t, "list-deletion.json", &v)
+	require.Equal(t, prefix+"delete-list", v.Label)
+	require.Equal(t, grouplog.DeletionLabel, v.Label)
+	require.Equal(t, append([]byte(v.Label+"\x00"), v.ListID...), []byte(v.Message))
+	require.True(t, ed25519.Verify(ed25519.PublicKey(v.Owner), v.Message, v.Sig))
+
+	// The server's own check, and what it must refuse.
+	id := hex.EncodeToString(v.ListID)
+	require.True(t, grouplog.VerifyDeletion(v.Owner, id, v.Sig))
+	other := append([]byte{v.ListID[0] ^ 1}, v.ListID[1:]...)
+	require.False(t, grouplog.VerifyDeletion(v.Owner, hex.EncodeToString(other), v.Sig), "another list")
+	require.False(t, grouplog.VerifyDeletion(other, id, v.Sig), "another key")
+	require.False(t, grouplog.VerifyDeletion(v.Owner, id, nil))
+}
+
 func TestSafetyCode(t *testing.T) {
 	var v struct {
 		Cases []struct {

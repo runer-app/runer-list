@@ -401,6 +401,21 @@ impl Vault {
     }
 
     #[napi]
+    pub fn sign_list_deletion(&self, account: String, list: String) -> Result<Uint8Array> {
+        self.inner.sign_list_deletion(&account, &list).map(Uint8Array::from).map_err(err)
+    }
+
+    #[napi]
+    pub fn check_list_deletion(&self, account: String, list: String, sig: Uint8Array) -> Result<bool> {
+        self.inner.check_list_deletion(&account, &list, &sig).map_err(err)
+    }
+
+    #[napi]
+    pub fn lone_genesis(&self, account: String, list: String) -> Result<Option<SignedEntry>> {
+        self.inner.lone_genesis(&account, &list).map(|e| e.map(signed)).map_err(err)
+    }
+
+    #[napi]
     pub fn create_list(&self, account: String) -> Result<NewList> {
         self.inner.create_list(&account).map(new_list).map_err(err)
     }

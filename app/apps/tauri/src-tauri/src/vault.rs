@@ -391,6 +391,21 @@ pub async fn vault_forget_list(vault: S<'_>, account: String, list: String) -> R
 }
 
 #[tauri::command]
+pub async fn vault_sign_list_deletion(vault: S<'_>, account: String, list: String) -> Result<B64> {
+    vault.with(|v| Ok(B64(v.sign_list_deletion(&account, &list)?)))
+}
+
+#[tauri::command]
+pub async fn vault_check_list_deletion(vault: S<'_>, account: String, list: String, sig: B64) -> Result<bool> {
+    vault.with(|v| Ok(v.check_list_deletion(&account, &list, &sig.0)?))
+}
+
+#[tauri::command]
+pub async fn vault_lone_genesis(vault: S<'_>, account: String, list: String) -> Result<Option<SignedEntry>> {
+    vault.with(|v| Ok(v.lone_genesis(&account, &list)?.map(signed)))
+}
+
+#[tauri::command]
 pub async fn vault_create_list(vault: S<'_>, account: String) -> Result<NewList> {
     vault.with(|v| Ok(new_list(v.create_list(&account)?)))
 }

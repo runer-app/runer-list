@@ -8,6 +8,7 @@
 
 pub mod account;
 pub mod content;
+pub mod deletion;
 pub mod encoding;
 pub mod invite;
 pub mod labels;

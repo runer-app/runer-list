@@ -28,6 +28,7 @@ func (h *Handler) RegisterRoutes(g *echo.Group, requireSession echo.MiddlewareFu
 	g.POST("/groups/:id/log", h.appendLog, requireSession)
 	g.GET("/groups/:id/members", h.listMembers, requireSession)
 	g.DELETE("/groups/:id", h.deleteGroup, requireSession)
+	g.GET("/groups/:id/deletion", h.getDeletion, requireSession)
 }
 
 type groupView struct {
@@ -175,6 +176,12 @@ func (h *Handler) listMembers(c *echo.Context) error {
 	return httpx.JSONData(c, http.StatusOK, views)
 }
 
+// deleteGroupRequest is optional: an app from before signed deletions sends
+// no body, and its deletion keeps nothing.
+type deleteGroupRequest struct {
+	Sig string `json:"sig"`
+}
+
 // deleteGroup deletes the list and all its content at once, owner only
 // (API Reference).
 func (h *Handler) deleteGroup(c *echo.Context) error {
@@ -187,11 +194,34 @@ func (h *Handler) deleteGroup(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusForbidden, "forbidden")
 	}
 
+	var req deleteGroupRequest
+	if err := httpx.BindAndValidate(c, &req); err != nil {
+		return err
+	}
+	var sig []byte
+	if req.Sig != "" {
+		if sig, err = base64.RawURLEncoding.DecodeString(req.Sig); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid sig encoding")
+		}
+	}
+
 	acc, _ := auth.AccountFromContext(c)
-	if err := h.service.DeleteGroup(c.Request().Context(), groupID, acc.ID); err != nil {
+	if err := h.service.DeleteGroup(c.Request().Context(), groupID, acc, sig); err != nil {
 		return err
 	}
 	return httpx.JSONData(c, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// getDeletion returns the signed deletion of a list the caller deleted. The
+// list is gone, so this can't ask who was in it: only the account that
+// deleted it gets an answer, and everyone else the same 404.
+func (h *Handler) getDeletion(c *echo.Context) error {
+	acc, _ := auth.AccountFromContext(c)
+	sig, err := h.groups.DeletionSig(c.Request().Context(), c.Param("id"), acc.ID)
+	if err != nil {
+		return err
+	}
+	return httpx.JSONData(c, http.StatusOK, map[string]string{"sig": base64.RawURLEncoding.EncodeToString(sig)})
 }
 
 func decodeEntryFields(entry, sig string) (raw, sigBytes []byte, err error) {

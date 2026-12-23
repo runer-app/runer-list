@@ -11,6 +11,7 @@
   import Icon from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
   import Ring from '../components/Ring.svelte';
+  import LostList from '../components/LostList.svelte';
   import Notices from '../components/Notices.svelte';
   import DeviceNotice from '../components/DeviceNotice.svelte';
   import TickNote from '../components/TickNote.svelte';
@@ -149,6 +150,15 @@
     if (selected !== null && gone(selected.list)) selected = null;
   });
 
+  /** Lists the server lost whose question was put off, until the list is opened. */
+  let later = $state<ListId[]>([]);
+  const lost = $derived(all.find((l) => l.lost && !later.includes(l.id)));
+  $effect(() => {
+    if (view.name !== 'list') return;
+    const { id } = view;
+    later = untrack(() => later).filter((l) => l !== id);
+  });
+
   /** The home screen widget opens Today (`runer://today`); any other link is an invite. */
   const linkView = (link: string): View => (/^runer:\/\/today\b/.test(link) ? { name: 'today' } : { name: 'join', link });
 
@@ -173,6 +183,16 @@
     <Join {core} link={view.link} joined={openList} cancel={() => go({ name: 'today' })} />
   {/key}
 {:else}
+{#if lost}
+  {#key lost.id}
+    <LostList
+      {core}
+      list={lost}
+      close={() => (later = [...later, lost.id])}
+      kept={(id) => view.name === 'list' && view.id === lost.id && openList(id)}
+    />
+  {/key}
+{/if}
 <div class="app" class:panel={selected !== null}>
   <nav aria-label={t('nav.main')}>
     <div class="top">

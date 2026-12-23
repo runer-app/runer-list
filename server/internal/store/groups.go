@@ -442,8 +442,9 @@ func (g *Groups) GetLogEntry(ctx context.Context, groupID string, seq int64) (Lo
 // Delete deletes a list and everything in it at once, for every member
 // (API Reference). An account's current Inbox can't be deleted:
 // ErrForbidden. accountID must still be the owner, re-checked under the
-// list's row lock.
-func (g *Groups) Delete(ctx context.Context, id, accountID string) error {
+// list's row lock. deletionSig, the owner's signed deletion (E2EE §8.5), is
+// all that is kept; nil, from an older app, keeps nothing.
+func (g *Groups) Delete(ctx context.Context, id, accountID string, deletionSig []byte) error {
 	tx, err := g.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete group: %w", err)
@@ -465,10 +466,49 @@ func (g *Groups) Delete(ctx context.Context, id, accountID string) error {
 	if err := deleteList(ctx, tx, id); err != nil {
 		return err
 	}
+	if deletionSig != nil {
+		if err := keepDeletion(ctx, tx, id, accountID, deletionSig); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit delete group: %w", err)
 	}
 	return nil
+}
+
+// maxDeletions is how many signed deletions an account keeps, so that
+// creating and deleting lists over and over can't fill the database. The
+// oldest go first; a device that missed one asks its user instead.
+const maxDeletions = 1000
+
+// keepDeletion stores the owner's signed deletion. The caller holds the
+// list's lock but not the account's; two deletions at once may each trim one
+// row too few, which the next one makes up for.
+func keepDeletion(ctx context.Context, tx pgx.Tx, id, accountID string, sig []byte) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO list_deletions (list_id, account_id, sig) VALUES ($1, $2, $3)
+		ON CONFLICT (list_id) DO UPDATE SET sig = EXCLUDED.sig`, id, accountID, sig); err != nil {
+		return fmt.Errorf("keep list deletion: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM list_deletions WHERE account_id = $1 AND n <= (
+		SELECT n FROM list_deletions WHERE account_id = $1 ORDER BY n DESC OFFSET $2 LIMIT 1)`, accountID, maxDeletions); err != nil {
+		return fmt.Errorf("trim list deletions: %w", err)
+	}
+	return nil
+}
+
+// DeletionSig returns the signed deletion of a list this account deleted,
+// or ErrNotFound.
+func (g *Groups) DeletionSig(ctx context.Context, id, accountID string) ([]byte, error) {
+	var sig []byte
+	err := g.pool.QueryRow(ctx, `SELECT sig FROM list_deletions WHERE list_id = $1 AND account_id = $2`, id, accountID).Scan(&sig)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get list deletion: %w", err)
+	}
+	return sig, nil
 }
 
 // deleteList removes a list with its updates, snapshots, invites and their

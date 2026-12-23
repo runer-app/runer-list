@@ -74,6 +74,21 @@ func (u *Updates) HeadSeq(ctx context.Context, tx pgx.Tx, listID string) (int64,
 	return seq, nil
 }
 
+// SigAt returns the author's signature on the list's update at seq, or ""
+// if there is none: what a client compares its cursor with (Sync §4).
+func (u *Updates) SigAt(ctx context.Context, listID string, seq int64) (string, error) {
+	var sig string
+	err := u.pool.QueryRow(ctx, `SELECT convert_from(msg, 'UTF8')::json->>'sig'
+		FROM list_updates WHERE list_id = $1 AND seq = $2`, listID, seq).Scan(&sig)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("update sig: %w", err)
+	}
+	return sig, nil
+}
+
 // Get returns one update, for an instance relaying a notification whose
 // payload was too large to carry the message.
 func (u *Updates) Get(ctx context.Context, listID string, seq int64) (Update, error) {
