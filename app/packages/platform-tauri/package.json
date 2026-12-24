@@ -12,6 +12,6 @@
   },
   "dependencies": {
     "@runer/client-core": "*",
-    "@tauri-apps/api": "^2.8.0"
+    "@tauri-apps/api": "^2.13.0"
   }
 }
