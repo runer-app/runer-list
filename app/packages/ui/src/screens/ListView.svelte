@@ -82,7 +82,7 @@
   <div class="tools">
     {#if !list.inbox}
       {#if shared}<button class="faces" tabindex="-1" aria-hidden="true" onclick={() => (sharing = true)}><Avatars {members} {names} me={core.me} /></button>{/if}
-      <button class="share" onclick={() => (sharing = true)}>{t('share.open')}</button>
+      <button class="share" onclick={(e) => (e.currentTarget.focus(), (sharing = true))}>{t('share.open')}</button>
     {/if}
     <div class="menu-wrap" use:dismiss={() => (menu = false)}>
       <button class="dots" aria-label={t('list.menu')} aria-expanded={menu} onclick={() => (menu = !menu)}>

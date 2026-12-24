@@ -5,7 +5,7 @@
 
   /**
    * A modal over the app: a title, an optional lead, the content. Escape or
-   * a press outside closes it, unless a dialog opened from inside it is up.
+   * a press outside closes it (the top one only, when dialogs are stacked).
    * `alert` is for a question that needs an answer (a confirm).
    */
   let {
@@ -29,22 +29,55 @@
     children: Snippet;
   } = $props();
 
-  let panel: HTMLElement;
-  /** Another dialog opened from this one answers Escape first. */
-  const nested = () => panel.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
-
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !nested()) {
-      e.stopPropagation();
-      close();
-    }
+  /**
+   * Opens it as the browser's modal dialog: the page behind can't be reached,
+   * and focus starts on an `autofocus` child, else on the dialog itself, so a
+   * dialog that comes up while someone types has no button under Enter.
+   */
+  function modal(el: HTMLDialogElement) {
+    const from = document.activeElement as HTMLElement | null;
+    el.showModal();
+    if (!el.querySelector('[autofocus]')) el.focus();
+    return {
+      // Back to where focus was, unless something else has taken it since.
+      destroy: () =>
+        queueMicrotask(() => {
+          if (document.activeElement === document.body && from?.isConnected) from.focus();
+        }),
+    };
   }
+
+  /** Escape is the top dialog's alone: not for one under it, or a menu behind. */
+  function key(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  }
+
+  /** The browser's own way out (Escape with nothing in focus): `close` decides here too. */
+  function cancel(e: Event) {
+    e.preventDefault();
+    close();
+  }
+
+  /** A browser closes on a second Escape even so; a dialog that is still wanted comes back. */
+  const reopen = (e: Event & { currentTarget: HTMLDialogElement }) => e.currentTarget.isConnected && e.currentTarget.showModal();
 </script>
 
-<svelte:window onkeydown={key} />
-
-<div class="backdrop" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && close()}>
-  <section bind:this={panel} role={alert ? 'alertdialog' : 'dialog'} aria-modal="true" aria-label={title} style:width="min({width}px, 100%)">
+<dialog
+  use:modal
+  class="backdrop"
+  role={alert ? 'alertdialog' : 'dialog'}
+  aria-modal="true"
+  aria-label={title}
+  tabindex="-1"
+  onkeydown={key}
+  oncancel={cancel}
+  onclose={reopen}
+  onpointerdown={(e) => e.target === e.currentTarget && close()}
+>
+  <section style:width="min({width}px, 100%)">
     <header>
       <div class="titles">
         {#if top}{@render top()}{/if}
@@ -57,18 +90,29 @@
     </header>
     {@render children()}
   </section>
-</div>
+</dialog>
 
 <style>
+  /* The whole window, in place of the browser's centred box and its own shade. */
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
     display: grid;
     place-items: center;
     padding: 16px;
+    outline: none;
     background: rgb(10 8 14 / 0.62);
     animation: fade 120ms ease-out;
+  }
+  .backdrop::backdrop {
+    background: transparent;
   }
   section {
     max-height: calc(100vh - 32px);

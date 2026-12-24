@@ -43,10 +43,10 @@
 
   let busy = $state(false);
   let error = $state('');
-  let opener: HTMLElement | null = null;
 
   function ask(e: MouseEvent) {
-    opener = e.currentTarget as HTMLElement;
+    // WebKit doesn't focus a pressed button, and the dialog returns focus to what had it.
+    (e.currentTarget as HTMLElement).focus();
     error = '';
     asking = true;
   }
@@ -54,7 +54,6 @@
   function close() {
     if (busy) return;
     asking = false;
-    opener?.focus();
     onclose?.();
   }
 
@@ -72,11 +71,10 @@
     }
   }
 
-  const focusFirst = (node: HTMLElement) => node.focus();
 </script>
 
 {#if look === 'button'}
-  <Button variant="quiet" onclick={() => (asking = true)}>{label}</Button>
+  <Button variant="quiet" onclick={ask}>{label}</Button>
 {:else if look !== 'none'}
   <button class="trigger {look}" onclick={ask}>{label}</button>
 {/if}
@@ -90,7 +88,8 @@
     {#if detail}<p class="detail">{detail}</p>{/if}
     {#if error !== ''}<p class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
-      <button class="cancel" onclick={close} disabled={busy} use:focusFirst>{t('common.cancel')}</button>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button class="cancel" onclick={close} disabled={busy} autofocus>{t('common.cancel')}</button>
       <button class="confirm" onclick={go} disabled={busy}>{confirmLabel}</button>
     </div>
   </Dialog>

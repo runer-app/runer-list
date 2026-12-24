@@ -114,9 +114,19 @@
   const isList = (id: ListId) => view.name === 'list' && view.id === id;
   /** Phones: a list is a page under the Lists tab. */
   const inLists = $derived(view.name === 'lists' || (view.name === 'list' && view.id !== core.inbox));
+  /** Phones, where the open task covers the page. */
+  const narrow = window.matchMedia?.('(max-width: 700px)');
+  let phone = $state(narrow?.matches ?? false);
+  onMount(() => {
+    const changed = () => (phone = narrow!.matches);
+    narrow?.addEventListener('change', changed);
+    return () => narrow?.removeEventListener('change', changed);
+  });
+  const covered = $derived(phone && selected !== null);
+
   function select(list: ListId, id: string) {
     // Phones: the panel covers the page, so a title left in focus behind it would keep the keyboard up.
-    if (window.matchMedia?.('(max-width: 700px)').matches) (document.activeElement as HTMLElement | null)?.blur();
+    if (phone) (document.activeElement as HTMLElement | null)?.blur();
     selected = { list, id };
   }
 
@@ -211,7 +221,7 @@
   {/key}
 {/if}
 <div class="app" class:panel={selected !== null}>
-  <nav aria-label={t('nav.main')}>
+  <nav aria-label={t('nav.main')} inert={covered}>
     <div class="top">
       <span class="logo"><Logo /></span>
       <button class="tool" class:active={view.name === 'search'} aria-label={t('nav.search')} onclick={() => go({ name: 'search' })}><Icon name="search" /></button>
@@ -269,9 +279,9 @@
   </nav>
 
   <!-- One status line: under the sidebar on desktop; on phones a bar at the top, only when not in sync. -->
-  <p class="sync" class:off={status !== ''} role="status"><span class="dot" aria-hidden="true"></span>{status || t('app.synced')}</p>
+  <p class="sync" class:off={status !== ''} role="status" inert={covered}><span class="dot" aria-hidden="true"></span>{status || t('app.synced')}</p>
 
-  <main>
+  <main inert={covered}>
     {#if due}
       <div class="due" role="alert">
         <span><strong>{due.title}</strong>{#if due.body} · {due.body}{/if}</span>
@@ -286,8 +296,6 @@
     {/if}
     <DeviceNotice {core} changeKey={() => go({ name: 'settings' })} />
     <Notices {core} />
-    <TickNote />
-    <TextLimit />
 
     {#if view.name === 'today'}
       <Today {core} open={select} selected={selected?.id} />
@@ -322,6 +330,9 @@
       {/key}
     </aside>
   {/if}
+  <!-- Outside the page: they are about the open task too, and are still read out when it covers the page. -->
+  <TickNote />
+  <TextLimit />
 </div>
 {/if}
 
@@ -549,6 +560,27 @@
     max-width: 832px;
     min-width: 0;
     padding: max(20px, calc(4px + var(--titlebar))) 56px 64px;
+  }
+
+  /* A narrow window: no room for all three, so the sidebar steps aside while a task is open. */
+  @media (min-width: 701px) and (max-width: 960px) {
+    .app.panel {
+      grid-template-columns: 1fr 380px;
+    }
+    .app.panel nav,
+    .app.panel .sync:not(.off) {
+      display: none;
+    }
+    /* The status that was under the sidebar goes to the top, as on phones. */
+    .app.panel .sync.off {
+      inset: var(--titlebar) 380px auto 0;
+      width: auto;
+      padding: 6px 16px;
+      background: var(--bg-sidebar);
+    }
+    .app.panel .sync.off + main {
+      padding-top: calc(40px + var(--titlebar));
+    }
   }
 
   /* Phones: the sidebar becomes a bottom tab bar; lists and search are reached from it. */

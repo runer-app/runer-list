@@ -929,8 +929,7 @@ describe('read-only lists', () => {
     await putOff();
   }
   async function putOff() {
-    await question();
-    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent.keyDown(await question(), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   }
   async function openTask(title: string) {

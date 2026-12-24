@@ -71,7 +71,7 @@ describe('the app', () => {
     render(App, { shell: shellOn(p) });
 
     let ask = await screen.findByRole('alertdialog', { name: 'The server no longer has “Recipes”' });
-    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent.keyDown(ask, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /Recipes/ }));
     ask = await screen.findByRole('alertdialog');

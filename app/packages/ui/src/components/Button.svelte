@@ -11,7 +11,7 @@
     large = false,
   }: {
     children: Snippet;
-    onclick?: () => void;
+    onclick?: (e: MouseEvent) => void;
     variant?: 'primary' | 'quiet' | 'danger';
     type?: 'button' | 'submit';
     disabled?: boolean;

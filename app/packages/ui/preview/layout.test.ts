@@ -315,6 +315,77 @@ for (const [engine, name] of ['Chromium', 'WebKit'].entries()) {
   });
 }
 
+for (const [engine, name] of ['chromium', 'webkit'].entries()) {
+  test(`${name}: the block menu closes with Escape and with a press elsewhere`, async () => {
+    const page = await open(engine, 1100);
+    await openList(page, 'Weekend trip');
+    const row = page.locator('.row.line').first();
+    const menu = row.getByRole('listbox');
+    for (const leave of [() => page.keyboard.press('Escape'), () => page.getByRole('heading', { name: 'Weekend trip' }).click({ position: { x: 1, y: 1 } }), () => page.mouse.click(1095, 700)]) {
+      await row.hover();
+      await row.locator('.badge').click();
+      await menu.waitFor();
+      await leave();
+      await menu.waitFor({ state: 'detached', timeout: 2000 });
+      await page.keyboard.press('Escape'); // out of a rename the heading press started
+    }
+    await page.close();
+  });
+
+  test(`${name} at 760: an open task hides the sidebar and leaves the titles room`, async () => {
+    const page = await open(engine, 760, '?offline');
+    await openList(page, 'Weekend trip');
+    const title = page.locator('.row.task:not(.draft) textarea').first();
+    await title.click();
+    await page.locator('aside').waitFor();
+    assert.equal(await page.getByRole('navigation').isVisible(), false);
+    assert.ok((await title.boundingBox())!.width > 100, `title is ${(await title.boundingBox())!.width}px`);
+    assert.ok(await page.getByRole('status').filter({ hasText: 'Offline' }).isVisible(), 'the offline status stays');
+    await assertNoSideways(page, 'a task open in a narrow window');
+    await page.locator('aside').getByRole('button', { name: 'Close' }).click();
+    assert.ok(await page.getByRole('navigation').isVisible());
+    await page.close();
+  });
+
+  test(`${name} at 390: the page behind an open task can't be reached`, async () => {
+    const page = await open(engine, 390);
+    await page.locator('.lists-tab').click();
+    await openList(page, 'Weekend trip');
+    await page.locator('.row.task:not(.draft) textarea').first().click();
+    await page.locator('aside').waitFor();
+    assert.equal(await page.locator('nav[inert], main[inert]').count(), 2);
+    await page.locator('aside').getByRole('button', { name: 'Close' }).click();
+    assert.equal(await page.locator('nav[inert], main[inert]').count(), 0);
+    await page.close();
+  });
+
+  test(`${name}: a dialog keeps Tab inside, Escape closes the top one, and focus goes back`, async () => {
+    const page = await open(engine, 1100);
+    await openList(page, 'Weekend trip');
+    const opener = page.getByRole('button', { name: 'Share', exact: true });
+    await opener.click();
+    const share = page.getByRole('dialog', { name: 'Share “Weekend trip”' });
+    const focusIn = () => share.evaluate((el) => el === document.activeElement || el.contains(document.activeElement) || document.activeElement === document.body);
+    assert.ok(await share.evaluate((el) => el === document.activeElement), 'focus starts on the dialog');
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await focusIn(), `Tab ${i} left the dialog`);
+    }
+    const remove = share.getByRole('button', { name: 'Remove' }).first();
+    await remove.click();
+    const ask = page.getByRole('alertdialog');
+    assert.ok(await ask.getByRole('button', { name: 'Cancel' }).evaluate((el) => el === document.activeElement), 'a question starts on Cancel');
+    await page.keyboard.press('Escape');
+    await ask.waitFor({ state: 'detached' });
+    assert.equal(await share.count(), 1);
+    assert.ok(await remove.evaluate((el) => el === document.activeElement), 'back on Remove');
+    await page.keyboard.press('Escape');
+    await share.waitFor({ state: 'detached' });
+    assert.ok(await opener.evaluate((el) => el === document.activeElement), 'back on Share');
+    await page.close();
+  });
+}
+
 test('the block menu opens by the badge of a long paragraph, a typed / under the row, and upwards without room below', async () => {
   const page = await open(0, 390);
   page.setDefaultTimeout(5000);

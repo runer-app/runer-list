@@ -817,7 +817,12 @@
             aria-label={t('editor.turnInto')}
             aria-haspopup="listbox"
             aria-expanded={menuFor === row.key}
-            onclick={() => ((menuActive = 0), (menuFor = menuFor === row.key ? null : row.key))}
+            onclick={(e) => {
+              // WebKit doesn't focus a pressed button, and Escape and a press elsewhere close the menu through it.
+              e.currentTarget.focus();
+              menuActive = 0;
+              menuFor = menuFor === row.key ? null : row.key;
+            }}
             onkeydown={(e) => menuFor === row.key && menuKeys(e)}
             onblur={() => menuFor === row.key && (menuFor = null)}>{GLYPH[row.type]}</button
           >
