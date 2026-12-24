@@ -3,7 +3,7 @@
  * other languages can follow). `{name}` placeholders are filled by `t`.
  */
 
-import { ApiError } from '@runer/client-core';
+import { ApiError, type ListSnapshot } from '@runer/client-core';
 import { PRODUCT_NAME } from './product.js';
 
 const en = {
@@ -144,6 +144,7 @@ const en = {
   'lists.limitOne': 'You can have one list of your own.',
   'lists.limit': 'You can have up to {n} lists of your own.',
   'list.noRoom': 'Read-only on this device: delete one of your lists to make room for it.',
+  'list.lost': 'Read-only on this device: the server no longer has this list. Open it again to keep or delete it.',
   'list.unsynced': 'Some changes here couldn’t be synced. They are only on this device.',
   'text.limit': 'Text can be up to {n} characters.',
   'lists.empty': 'No lists yet. Name one above.',
@@ -161,6 +162,7 @@ const en = {
   'list.rename': 'Rename',
   'list.delete': 'Delete list',
   'list.deleteWarning': 'The list and everything in it will be deleted on all your devices.',
+  'list.deleteLostWarning': 'The list and everything in it will be deleted from this device.',
   'list.deleteSharedWarning': 'The list will be deleted for everyone in it, also on their devices.',
   'list.deleteQuestion': 'Delete “{name}”?',
   'list.deleteConfirm': 'Delete for good',
@@ -436,4 +438,11 @@ export function limitMessage(e: unknown): string | null {
   if (e.code === 'list_limit') return e.limit === 1 ? t('lists.limitOne') : t('lists.limit', { n: e.limit });
   if (e.code === 'member_limit') return e.limit === 1 ? t('share.limitOne') : t('share.limit', { n: e.limit });
   return null;
+}
+
+/** Why a list can't be edited here, for the line above it; `undefined` when it can. */
+export function readOnlyNote(l: ListSnapshot): string | undefined {
+  if (l.updateNeeded !== undefined) return t(`list.updateNeeded.${l.updateNeeded}`);
+  if (l.lost) return t('list.lost');
+  return l.noRoom ? t('list.noRoom') : undefined;
 }

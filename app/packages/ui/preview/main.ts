@@ -125,6 +125,7 @@ function recompute() {
       members: members.get(l.id)!,
       shared: members.get(l.id)!.length > 1,
       lost: l.lost === true,
+      readOnly: docs.get(l.id)!.readOnly,
       names: l.people ?? {},
     })),
   );
@@ -133,6 +134,8 @@ const watch = (id: string) => docs.get(id)!.readable(id).subscribe(recompute);
 for (const id of docs.keys()) watch(id);
 // `?lost=ideas` (or `trip`, a shared list) asks whether to keep a list the server lost.
 docs.get(params.get('lost') ?? '')?.setLost(true);
+// `?noroom=ideas` shows a list the plan has no room for.
+docs.get(params.get('noroom') ?? '')?.setNoRoom(true);
 // `?unsynced=ideas` shows a list with changes the server hasn't taken.
 docs.get(params.get('unsynced') ?? '')?.setUnsynced(true);
 

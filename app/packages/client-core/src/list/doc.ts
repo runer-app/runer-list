@@ -148,7 +148,7 @@ export class ListDoc {
   }
 
   /** No write lands: the app is too old for the list, the list is waiting for room, or the server lost it. */
-  private get readOnly(): boolean {
+  get readOnly(): boolean {
     return this.updateNeeded !== undefined || this.refusedForRoom || this.lostByServer;
   }
 

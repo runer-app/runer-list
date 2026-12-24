@@ -277,6 +277,50 @@ describe('moveItem between lists', () => {
   it('is a no-op for an item that is nowhere', () => {
     expect(moveItem(mk(), mk(), 'ghost')).toBe(false);
   });
+
+  it('to the list it is already in leaves it there', () => {
+    const l = mk();
+    const id = l.addTask('Milk');
+    expect(moveItem(l, l, id)).toBe(false);
+    expect(titles(l)).toEqual(['Milk']);
+  });
+
+  describe.each<[string, (l: ListDoc) => void]>([
+    ['the server lost', (l) => l.setLost(true)],
+    ['over the limit', (l) => l.setNoRoom(true)],
+    ['with a newer log', (l) => l.setNewerLog()],
+    ['of a newer format', (l) => void l.doc.getMap('meta').set('minReader', DOC_SCHEMA + 1)],
+  ])('a list %s', (_, lock) => {
+    it('takes no item: it stays in its old list', () => {
+      const [from, to] = [mk(), mk()];
+      const id = from.addTask('Milk');
+      lock(to);
+      expect(moveItem(from, to, id)).toBe(false);
+      expect([titles(from), titles(to)]).toEqual([['Milk'], []]);
+    });
+
+    it('gives no item away: there is no second one', () => {
+      const [from, to] = [mk(), mk()];
+      const id = from.addTask('Milk');
+      lock(from);
+      expect(moveItem(from, to, id)).toBe(false);
+      expect([titles(from), titles(to)]).toEqual([['Milk'], []]);
+    });
+
+    it('waits with an interrupted move, which finishes once it is editable', () => {
+      const [from, to] = [mk(), mk()];
+      const id = from.addTask('Milk');
+      to.importItem(id, from.exportItem(id)!);
+      lock(to);
+      expect(moveItem(from, to, id)).toBe(false);
+      expect(from.has(id) && to.has(id)).toBe(true);
+      if (to.updateNeeded !== undefined) return; // only an app update unlocks it
+      to.setLost(false);
+      to.setNoRoom(false);
+      expect(moveItem(from, to, id)).toBe(true);
+      expect([titles(from), titles(to)]).toEqual([[], ['Milk']]);
+    });
+  });
 });
 
 describe('minReader', () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ClientCore, ListId } from '@runer/client-core';
   import { fromStore } from 'svelte/store';
-  import { t } from '../messages.js';
+  import { readOnlyNote, t } from '../messages.js';
   import { membersSummary } from '../people.js';
   import Avatars from '../components/Avatars.svelte';
   import Confirm from '../components/Confirm.svelte';
@@ -38,6 +38,8 @@
   const list = $derived(core.list(id));
   const stores = $derived({ content: fromStore(list.content), lists: fromStore(core.lists) });
   const content = $derived(stores.content.current);
+  /** Why the list can't be edited here, if so: the document refuses writes anyway. */
+  const locked = $derived(readOnlyNote(content));
   const summary = $derived(stores.lists.current.find((l) => l.id === id));
   const members = $derived(summary?.members ?? []);
   const names = $derived(summary?.names ?? {});
@@ -94,16 +96,16 @@
           <!-- The Inbox can't be renamed, deleted or left. -->
           {#if !list.inbox}
             <div class="line" role="separator"></div>
-            <button onclick={startRename}>{t('list.rename')}</button>
+            <button onclick={startRename} disabled={locked !== undefined}>{t('list.rename')}</button>
             {#if role === 'owner'}
               <Confirm
                 look="text"
                 label={t('list.delete')}
                 question={t('list.deleteQuestion', { name: content.name || t('list.untitled') })}
-                warning={shared ? t('list.deleteSharedWarning') : t('list.deleteWarning')}
+                warning={content.lost ? t('list.deleteLostWarning') : shared ? t('list.deleteSharedWarning') : t('list.deleteWarning')}
                 confirmLabel={t('list.deleteConfirm')}
                 run={async () => {
-                  await list.delete();
+                  await (content.lost ? list.discard() : list.delete());
                   gone();
                 }}
               />
@@ -130,6 +132,8 @@
 {#if list.inbox}
   <h1>{t('nav.inbox')}</h1>
   <p class="lead">{t('inbox.lead')}</p>
+{:else if locked !== undefined}
+  <h1>{content.name || t('list.untitled')}</h1>
 {:else if editingName}
   <form class="rename" onsubmit={saveName}>
     <!-- svelte-ignore a11y_autofocus -->
@@ -139,18 +143,15 @@
   <h1><button class="name" onclick={startRename} title={t('list.rename')}>{content.name || t('list.untitled')}</button></h1>
 {/if}
 
-{#if content.updateNeeded}
-  <p class="update-needed" role="status">{t(`list.updateNeeded.${content.updateNeeded}`)}</p>
-{:else if content.noRoom}
-  <p class="update-needed" role="status">{t('list.noRoom')}</p>
+{#if locked !== undefined}
+  <p class="update-needed" role="status">{locked}</p>
 {/if}
 {#if content.unsynced}
   <p class="update-needed" role="status">{t('list.unsynced')}</p>
 {/if}
 
 {#key id}
-  <!-- Read-only while this app is too old for the list or the list waits for room: the document refuses writes anyway. -->
-  <div inert={content.updateNeeded !== undefined || content.noRoom === true}>
+  <div inert={locked !== undefined}>
     <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} />
   </div>
 {/key}

@@ -110,6 +110,45 @@ describe('ClientCore', () => {
     expect(value(core.list(core.inbox).content).items).toEqual([]);
   });
 
+  test('a list the server lost, or has no room for, takes and gives no task, on any device', async () => {
+    server = new MemoryServer();
+    const { core, words } = await signedUp();
+    const other = (await ClientCore.signIn(device(), SERVER, words, OPTS))!;
+    running.push(other);
+    const titles = (c: ClientCore, id: string) => value(c.list(id).content).items.map((i) => i.title);
+    const readOnly = (id: string) => value(core.lists).find((l) => l.id === id)?.readOnly;
+
+    const lost = await core.createList('Lost');
+    core.list(lost).addTask('theirs');
+    const milk = core.list(core.inbox).addTask('milk');
+    await until('both on the other device', () => value(other.lists).length === 2 && titles(other, core.inbox).length === 1 && titles(other, lost).length === 1);
+    expect(readOnly(lost)).toBe(false);
+
+    server.offline = true;
+    server.drop();
+    await until('offline', () => value(core.connection) === 'offline');
+    server.groups.delete(lost);
+    const full = await core.createList('Full');
+    core.list(full).addTask('theirs');
+    server.plan.listsPerAccount = 0;
+    server.offline = false;
+    await until('both locked', () => readOnly(lost) === true && readOnly(full) === true);
+    expect(value(core.list(lost).content).lost).toBe(true);
+    expect(value(core.list(full).content).noRoom).toBe(true);
+
+    for (const id of [lost, full]) {
+      expect(core.list(core.inbox).moveToList(milk, id)).toBe(false);
+      expect(core.list(id).moveToList(value(core.list(id).content).items[0]!.id, core.inbox)).toBe(false);
+      expect(titles(core, id)).toEqual(['theirs']);
+    }
+    expect(core.list(core.inbox).moveToList(milk, '00'.repeat(32))).toBe(false); // a list that is gone
+    expect(titles(core, core.inbox)).toEqual(['milk']);
+    // What this device did reaches the other one: the task is still there.
+    core.list(core.inbox).addTask('after');
+    await until('the next edit on the other device', () => titles(other, core.inbox).includes('after'));
+    expect(titles(other, core.inbox)).toEqual(['milk', 'after']);
+  });
+
   test('warnings are a Readable, and the vault refuses what the owner of the Inbox may not do', async () => {
     server = new MemoryServer();
     const { core } = await signedUp();

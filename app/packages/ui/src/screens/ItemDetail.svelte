@@ -4,7 +4,7 @@
   import { onDestroy } from 'svelte';
   import { fromStore } from 'svelte/store';
   import { fromLocalInput, repeatLabel, today, toLocalInput } from '../dates.js';
-  import { t, type MessageKey } from '../messages.js';
+  import { readOnlyNote, t, type MessageKey } from '../messages.js';
   import { idOf, personName } from '../people.js';
   import DatePicker from '../components/DatePicker.svelte';
   import Confirm from '../components/Confirm.svelte';
@@ -23,6 +23,8 @@
   const stores = $derived({ content: fromStore(list.content), lists: fromStore(core.lists) });
   const item = $derived(stores.content.current.items.find((i) => i.id === id));
   const lists = $derived(stores.lists.current);
+  /** Why nothing here can be edited, if so. */
+  const locked = $derived(readOnlyNote(stores.content.current));
   const members = $derived(lists.find((l) => l.id === listId)?.members ?? []);
   const names = $derived(lists.find((l) => l.id === listId)?.names ?? {});
   const nameOf = (l: { id: ListId; inbox: boolean; name: string }) => (l.inbox ? t('nav.inbox') : l.name || t('list.untitled'));
@@ -131,12 +133,13 @@
   }
 
   function moveTo(e: Event) {
-    const to = (e.currentTarget as HTMLSelectElement).value;
+    const picker = e.currentTarget as HTMLSelectElement;
+    const to = picker.value;
     if (to === listId) return;
     saveTitle();
     saveBody();
-    list.moveToList(id, to);
-    close();
+    if (list.moveToList(id, to)) close();
+    else picker.value = listId; // refused: the task is still here
   }
 
   let deleting = $state(false);
@@ -156,7 +159,8 @@
   {#if item === undefined}
     <p class="empty" role="status">{t('item.gone')}</p>
   {:else}
-    <div class="task" class:done={item.done}>
+    {#if locked !== undefined}<p class="locked" role="status">{locked}</p>{/if}
+    <div class="task" class:done={item.done} inert={locked !== undefined}>
       {#if item.type === 'task'}
         <input class="box" type="checkbox" checked={item.done} onchange={(e) => tickTask(list, id, e.currentTarget)} aria-label={t('task.done')} />
       {/if}
@@ -187,7 +191,7 @@
     </div>
 
     {#if item.type === 'task'}
-      <dl class="props">
+      <dl class="props" inert={locked !== undefined}>
         <dt>{t('item.date')}</dt>
         <dd><DatePicker {due} {time} overdue={!item.done && due !== undefined && due < today()} onpick={setWhen} /></dd>
 
@@ -273,7 +277,7 @@
               <Icon name={list.inbox ? 'inbox' : 'list'} />
               <select value={listId} onchange={moveTo} aria-label={t('item.list')}>
                 {#each lists as l (l.id)}
-                  <option value={l.id}>{nameOf(l)}</option>
+                  <option value={l.id} disabled={l.readOnly}>{nameOf(l)}</option>
                 {/each}
               </select>
             </label>
@@ -282,7 +286,7 @@
       </dl>
     {/if}
 
-    <footer>
+    <footer inert={locked !== undefined}>
       <button class="delete" onclick={() => (deleting = true)}><Icon name="trash" /> {t('item.delete')}</button>
       <Confirm
         look="none"
@@ -336,6 +340,14 @@
     color: var(--text);
   }
 
+  .locked {
+    margin: 8px 24px 0;
+    padding: 8px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    background: var(--bg-sidebar);
+    font-size: 13px;
+  }
   .task {
     display: flex;
     gap: 12px;

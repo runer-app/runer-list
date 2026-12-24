@@ -166,6 +166,13 @@
     later = untrack(() => later).filter((l) => l !== id);
   });
 
+  /** Keeping a list that was shared makes a copy and drops the old one, which closes its page: whether it was open is asked first. */
+  async function keepLost(id: ListId) {
+    const open = isList(id);
+    const kept = await core.list(id).keep();
+    if (open) openList(kept);
+  }
+
   /** The home screen widget opens Today (`runer://today`); any other link is an invite. */
   const linkView = (link: string): View => (/^runer:\/\/today\b/.test(link) ? { name: 'today' } : { name: 'join', link });
 
@@ -199,7 +206,7 @@
       {core}
       list={lost}
       close={() => (later = [...later, lost.id])}
-      kept={(id) => view.name === 'list' && view.id === lost.id && openList(id)}
+      keep={() => keepLost(lost.id)}
     />
   {/key}
 {/if}

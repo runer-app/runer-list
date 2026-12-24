@@ -908,6 +908,188 @@ describe('item detail', () => {
   });
 });
 
+describe('read-only lists', () => {
+  const LOST = 'Read-only on this device: the server no longer has this list. Open it again to keep or delete it.';
+  const NO_ROOM = 'Read-only on this device: delete one of your lists to make room for it.';
+  const panel = () => within(screen.getByRole('complementary', { name: 'Task' }));
+  const picker = () => panel().getByLabelText('List') as HTMLSelectElement;
+  const option = (name: string) => within(picker()).getByRole('option', { name, hidden: true }) as HTMLOptionElement;
+  const titlesIn = (core: ClientCore, id: string) => value(core.list(id).content).items.map((i) => i.title);
+  /** Whether nothing in `el` can be used. Svelte sets the `inert` property, which jsdom doesn't turn into the attribute. */
+  const inert = (el: Element | null): boolean => el !== null && ((el as HTMLElement).inert === true || inert(el.parentElement));
+  const question = () => screen.findByRole('alertdialog', { name: /^The server no longer has/ });
+  const isLost = (core: ClientCore, id: string) => value(core.lists).find((l) => l.id === id)?.lost;
+
+  /** The server forgets the list, as after a restore; the question that brings up is put off. */
+  async function lose(core: ClientCore, id: string) {
+    await waitFor(() => expect(server.groups.has(id)).toBe(true));
+    server.groups.delete(id);
+    server.drop();
+    await waitFor(() => expect(isLost(core, id)).toBe(true));
+    await putOff();
+  }
+  async function putOff() {
+    await question();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  }
+  async function openTask(title: string) {
+    await fireEvent.click(nav().getByRole('button', { name: 'Inbox' }));
+    await fireEvent.click(await screen.findByDisplayValue(title));
+  }
+
+  test('the picker offers no list that is lost or over the limit, and still moves to the others', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const garden = await core.createList('Garden');
+    const recipes = await core.createList('Recipes');
+    core.list(core.inbox).addTask('plant tulips');
+    await signedIn(core);
+    await lose(core, recipes);
+    server.offline = true;
+    server.drop();
+    await waitFor(() => expect(value(core.connection)).toBe('offline'));
+    const camping = await core.createList('Camping');
+    server.plan.listsPerAccount = 1;
+    server.offline = false;
+    await waitFor(() => expect(value(core.lists).find((l) => l.id === camping)?.readOnly).toBe(true));
+
+    await openTask('plant tulips');
+    expect(['Inbox', 'Garden', 'Recipes', 'Camping'].map((n) => option(n).disabled)).toEqual([false, false, true, true]);
+    await fireEvent.change(picker(), { target: { value: garden } });
+    expect(titlesIn(core, garden)).toEqual(['plant tulips']);
+    expect(titlesIn(core, core.inbox)).toEqual([]);
+    expect(screen.queryByRole('complementary', { name: 'Task' })).toBeNull();
+  });
+
+  test('a move that is refused anyway puts the picker back, and the panel stays open', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const recipes = await core.createList('Recipes');
+    core.list(core.inbox).addTask('plant tulips');
+    await signedIn(core);
+    await lose(core, recipes);
+    await openTask('plant tulips');
+    await fireEvent.change(picker(), { target: { value: recipes } });
+    expect(picker().value).toBe(core.inbox);
+    expect(titlesIn(core, core.inbox)).toEqual(['plant tulips']);
+    expect(titlesIn(core, recipes)).toEqual([]);
+  });
+
+  test('a task opened from Today says its list is read-only, and nothing in the panel can be used until the list is kept', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const recipes = await core.createList('Recipes');
+    core.list(recipes).addTask('Soup', { due: localDateString(new Date()) });
+    await signedIn(core);
+    await fireEvent.click(await within(screen.getByRole('main')).findByText('Soup'));
+    const parts = () => [panel().getByLabelText('Title'), picker(), panel().getByText('Delete task')];
+    expect(parts().map(inert)).toEqual([false, false, false]);
+
+    await lose(core, recipes);
+    expect(panel().getByText(LOST)).toBeTruthy();
+    expect(parts().map(inert)).toEqual([true, true, true]);
+    // The way out of the panel stays.
+    expect(inert(panel().getByRole('button', { name: 'Close' }))).toBe(false);
+
+    await core.list(recipes).keep();
+    await waitFor(() => expect(panel().queryByText(LOST)).toBeNull());
+    expect(parts().map(inert)).toEqual([false, false, false]);
+  });
+
+  test('a lost list says it is read-only; its tasks and name can’t be edited; opening it again asks again', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const id = await core.createList('Recipes');
+    core.list(id).addTask('Soup');
+    await signedIn(core);
+    await fireEvent.click(await nav().findByRole('button', { name: /Recipes/ }));
+    expect(screen.getByRole('button', { name: 'Recipes', description: 'Rename' })).toBeTruthy();
+    await lose(core, id);
+
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText(LOST)).toBeTruthy();
+    expect(inert(main.getByDisplayValue('Soup'))).toBe(true);
+    expect(within(main.getByRole('heading', { name: 'Recipes' })).queryByRole('button')).toBeNull();
+    await fireEvent.click(main.getByRole('button', { name: 'List options' }));
+    expect((main.getByRole('button', { name: 'Rename' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await fireEvent.click(nav().getByRole('button', { name: /Recipes/ }));
+    await fireEvent.click(within(await question()).getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(main.queryByText(LOST)).toBeNull());
+    expect(inert(main.getByDisplayValue('Soup'))).toBe(false);
+    expect(within(main.getByRole('heading', { name: 'Recipes' })).getByRole('button')).toBeTruthy();
+  });
+
+  test('a list over the limit can’t be renamed either', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    await signedIn(core);
+    server.offline = true;
+    server.drop();
+    await waitFor(() => expect(value(core.connection)).toBe('offline'));
+    await core.createList('Camping');
+    server.plan.listsPerAccount = 0;
+    server.offline = false;
+    await fireEvent.click(await nav().findByRole('button', { name: /Camping/ }));
+    expect(await screen.findByText(NO_ROOM)).toBeTruthy();
+    expect(within(screen.getByRole('heading', { name: 'Camping' })).queryByRole('button')).toBeNull();
+  });
+
+  test('“Delete list” on a lost list says it goes from this device, and deletes it', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const id = await openList(core, 'Recipes');
+    await lose(core, id);
+    await fireEvent.click(screen.getByRole('button', { name: 'List options' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete list' }));
+    const ask = within(screen.getByRole('alertdialog'));
+    expect(ask.getByText('The list and everything in it will be deleted from this device.')).toBeTruthy();
+    await fireEvent.click(ask.getByRole('button', { name: 'Delete for good' }));
+    await waitFor(() => expect(value(core.lists).some((l) => l.id === id)).toBe(false));
+    expect(await screen.findByRole('heading', { name: 'Lists' })).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  describe('“Keep” on a list that was shared', () => {
+    async function sharedAndLost() {
+      server = new MemoryServer();
+      const [alice, bob] = [await person(), await person()];
+      const id = await alice.createList('Holiday');
+      alice.list(id).addTask('Tickets');
+      await (await bob.invites.open((await alice.list(id).createInvite()).link)).join();
+      await waitFor(() => expect(value(alice.lists).find((l) => l.id === id)!.members).toHaveLength(2));
+      await signedIn(alice);
+      return { alice, id };
+    }
+
+    test('opens the copy when the list was open', async () => {
+      const { alice, id } = await sharedAndLost();
+      await fireEvent.click(nav().getByRole('button', { name: /Holiday/ }));
+      await lose(alice, id);
+      await fireEvent.click(nav().getByRole('button', { name: /Holiday/ }));
+      await fireEvent.click(within(await question()).getByRole('button', { name: 'Keep' }));
+      await waitFor(() => expect(value(alice.lists).some((l) => l.id === id)).toBe(false));
+      const main = within(screen.getByRole('main'));
+      expect(await main.findByRole('heading', { name: 'Holiday' })).toBeTruthy();
+      expect(inert(main.getByDisplayValue('Tickets'))).toBe(false);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(value(alice.lists).filter((l) => l.name === 'Holiday')).toHaveLength(1);
+    });
+
+    test('stays on the page that was open when it was another one', async () => {
+      const { alice, id } = await sharedAndLost();
+      server.groups.delete(id);
+      server.drop();
+      await fireEvent.click(within(await question()).getByRole('button', { name: 'Keep' }));
+      await waitFor(() => expect(value(alice.lists).some((l) => l.id === id)).toBe(false));
+      await waitFor(() => expect(value(alice.lists).filter((l) => l.name === 'Holiday')).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(screen.getByRole('heading', { name: 'Today' })).toBeTruthy();
+    });
+  });
+});
+
 describe('sharing', () => {
   test('the owner makes a link; the invitee opens it while signed out, signs up on the same server, and joins', async () => {
     server = new MemoryServer();

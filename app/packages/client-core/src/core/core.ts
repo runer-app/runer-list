@@ -82,6 +82,8 @@ export interface ListSummary {
   shared: boolean;
   /** The server no longer has our list: ask whether to `keep` or `discard` it. Read-only until then. */
   lost: boolean;
+  /** No edit or move lands here (`ListDoc.readOnly`): `lost`, no room for it, or this app is too old for it. */
+  readOnly: boolean;
   /** What members are called in this list, by member id; a member with no name isn't in it. */
   names: Record<string, string>;
 }
@@ -132,7 +134,7 @@ export interface ListHandle {
   assign(id: string, assignee: string | null): boolean;
   move(id: string, toIndex: number): boolean;
   remove(id: string): boolean;
-  /** Moves an item to another list, keeping its id (list/move.ts). */
+  /** Moves an item to another list, keeping its id (list/move.ts). False, and nothing changes, if either list is read-only or gone. */
   moveToList(id: string, target: ListId, index?: number): boolean;
   /** Owner only; the server refuses the Inbox. */
   delete(): Promise<void>;
@@ -601,8 +603,7 @@ export class ClientCore {
       remove: (item) => doc.remove(item),
       moveToList(item, target, index) {
         const to = sync.doc(target);
-        if (to === undefined) throw new Error(`no list ${target} on this device`);
-        return moveItem(doc, to, item, index);
+        return to !== undefined && moveItem(doc, to, item, index);
       },
       delete: () => sync.deleteList(id),
       keep: async () => {
@@ -772,6 +773,7 @@ export class ClientCore {
             members,
             shared: members.length > 1,
             lost: l.lost === true,
+            readOnly: this.sync.doc(l.id)?.readOnly === true,
             names: memberNames(l.people, state),
           };
         }),

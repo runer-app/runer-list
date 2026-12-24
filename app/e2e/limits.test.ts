@@ -96,6 +96,10 @@ describe('plan limits', () => {
     expect(value(alice.list(camping).content).noRoom).toBe(true);
     expect(alice.list(camping).addTask('stove')).toBe('');
     expect(value(alice.list(camping).content).items.map((i) => i.title)).toEqual(['tent']);
+    // Nor does it take a task from another list, which keeps it.
+    const lamp = alice.list(alice.inbox).addTask('lamp');
+    expect(alice.list(alice.inbox).moveToList(lamp, camping)).toBe(false);
+    expect(value(alice.list(alice.inbox).content).items.map((i) => i.title)).toEqual(['lamp']);
 
     await alice.list(lists[0]!).delete();
     await until('unlocked', () => value(alice.list(camping).content).noRoom === undefined);

@@ -105,7 +105,7 @@ people: Y.Map<member id, name>   // §3.7
   - Clearing `due` also removes `repeat`. Views and reminders see only the current `due` and `remind_at`.
 - **Unknown `type`s** from a newer client are shown as text and kept.
 - **Document version.** The format this app reads and writes is `DOC_SCHEMA` (1), a constant in `list/doc.ts`; the document itself carries only `meta.minReader`, the lowest format that can still edit it safely, and a document without it counts as 1. `minReader` goes up only with a breaking change, one an older app's edits would corrupt (a restructuring). A new field or block type never raises it: older apps keep what they don't know. Below `minReader` the list is read-only (`ListDoc.updateNeeded` = `doc`): every mutator is a no-op, no snapshot is written, remote updates still apply, and the list view says "Update to edit this list". The same holds for a list whose log has an entry from a newer app (`log`, §8.1).
-- **Moving between lists** keeps the id: insert into the target, then delete from the source. If a crash left both, the copy in the list with the smallest id wins.
+- **Moving between lists** keeps the id: insert into the target, then delete from the source. If a crash left both, the copy in the list with the smallest id wins. If either list is read-only (`ListDoc.readOnly`) the move is refused and the item stays where it is; the list picker doesn't offer such a list.
 - **Moving within a list** is delete + insert in `order`; reads skip repeats and unknown ids and append items missing from `order`.
 - **Mutators return `false`** for an item that no longer exists, since a sync can remove it under the UI.
 
