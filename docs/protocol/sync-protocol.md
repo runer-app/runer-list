@@ -122,7 +122,7 @@ HTTP limits are in [Self-hosting](../self-hosting.md#limits-at-a-glance).
 
 # 7. Snapshot policy
 
-A client uploads a snapshot after it has synced and **either** 200 updates **or** 1 MiB of updates have accumulated since the last snapshot it knows of, after a random 0–30 s wait so clients don't all upload at once. The server keeps only the newest snapshot per `(list, epoch)`. After a removal, the first snapshot under the new epoch moves the list forward.
+A client uploads a snapshot after it has synced and **either** 200 updates **or** 1 MiB of updates have accumulated since the last snapshot it knows of, after a random 0–30 s wait so clients don't all upload at once. It uploads none while content it was delivered is still unopened because its copy of the membership log is behind: a snapshot covers everything up to `covers_seq`, and would hide that content from new devices. Content rejected with the log up to date doesn't count. The server keeps only the newest snapshot per `(list, epoch)`. After a removal, the first snapshot under the new epoch moves the list forward.
 
 ---
 

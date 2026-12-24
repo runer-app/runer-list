@@ -6,7 +6,8 @@
  * frames, reconnects and an hourly timer bring them up to date.
  *
  * Everything that changes state runs one step at a time on a single queue
- * (`run`), in frame order, so the handlers never interleave.
+ * (`run`), in frame order, so the handlers never interleave. Only saving
+ * edits has a queue of its own (`save`), which never waits for the network.
  */
 
 import * as Y from 'yjs';
@@ -34,7 +35,7 @@ export interface SyncOptions {
   snapshotDelayMs?: () => number;
   /** Sync §2: reconnect backoff. */
   backoff?: { firstMs: number; maxMs: number; jitterMs: number };
-  /** Sync §5: the waits before a list the server failed on is tried again. */
+  /** Sync §5: the waits before a list the server failed on, a log that couldn't be fetched or an edit that couldn't be saved is tried again. */
   retry?: { firstMs: number; maxMs: number };
   /** E2EE §4.4: refetch every list's head at least this often. */
   headRefreshMs?: number;
@@ -68,8 +69,14 @@ class Replica {
   /** Between `sub` and `synced`: frames wait in `held` and are opened in one batch. */
   catchingUp = false;
   held: { snapshot?: { coversSeq: number; msg: WireMsg }; updates: { seq: number; msg: WireMsg }[] } = { updates: [] };
-  /** Local Yjs updates not yet sealed. */
+  /** Local Yjs updates not yet sealed and stored. */
   local: Uint8Array[] = [];
+  saveQueued = false;
+  /**
+   * Above 0: stored content may be unopened because the log is behind. It goes up with everything that arrives in that
+   * state, so a log fetched before the last arrival doesn't settle it (`load`).
+   */
+  unopened = 0;
   /** The newest snapshot this device knows of, and what has accumulated since (Sync §7). */
   snapshotCovers = 0;
   sinceSnapshot = { updates: 0, bytes: 0 };
@@ -142,9 +149,13 @@ export class Sync {
   /** Lists with writes the server couldn't store, and lists whose `sub` it refused or failed on. */
   private readonly writes: Retries<Replica>;
   private readonly subs: Retries<Replica>;
+  /** Lists whose log couldn't be fetched, and lists with edits that couldn't be sealed or stored. */
+  private readonly logs: Retries<Replica>;
+  private readonly saves: Retries<Replica>;
   /** The lists of each `sub` sent on this connection, by `cid`: refused for its rate, it is refused whole. */
   private readonly subFrames = new Map<string, ListId[]>();
   private queue: Promise<void> = Promise.resolve();
+  private saving: Promise<void> = Promise.resolve();
   private reconcileQueued = false;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -162,6 +173,8 @@ export class Sync {
     this.store = new ContentStore(account.platform.storage, account.handle);
     this.writes = new Retries(this.opts.retry, (lists) => void this.run(() => this.probe(lists)));
     this.subs = new Retries(this.opts.retry, (lists) => this.subscribe(lists));
+    this.logs = new Retries(this.opts.retry, (lists) => lists.forEach((r) => void this.refetchLog(r)));
+    this.saves = new Retries(this.opts.retry, (lists) => lists.forEach((r) => void this.save(r)));
   }
 
   get connection(): Readable<ConnectionState> {
@@ -246,6 +259,7 @@ export class Sync {
       }),
     );
     this.refreshTimer = setInterval(() => this.reconcileSoon(), this.opts.headRefreshMs);
+    this.logs.now(); // `stop` ended the waits
     void this.connect();
   }
 
@@ -259,8 +273,12 @@ export class Sync {
     clearTimeout(this.rereadBatch);
     this.writes.stop();
     this.subs.stop();
+    this.logs.stop();
+    this.saves.stop();
     this.socket?.close();
     this.socket = null;
+    this.saveLeft();
+    await this.saving;
     await this.queue;
   }
 
@@ -355,7 +373,7 @@ export class Sync {
         this.unannounced.size > 0 ||
         this.inflight.size > 0 ||
         this.waiting.length > 0 ||
-        [...this.replicas.values()].some((r) => (r.catchingUp && this.subs.tries(r) < GIVE_UP_AFTER) || r.local.length > 0) ||
+        [...this.replicas.values()].some((r) => this.busy(r)) ||
         (await this.store.outbox()).some((i) => {
           const r = this.replicas.get(i.list);
           return i.refused === undefined && r?.lost !== true && (r === undefined || this.writes.tries(r) < GIVE_UP_AFTER);
@@ -373,6 +391,15 @@ export class Sync {
       }
       await new Promise((r) => setTimeout(r, 20));
     }
+  }
+
+  /** The list is still catching up, opening or saving, and hasn't failed at it too often. */
+  private busy(r: Replica): boolean {
+    return (
+      (r.catchingUp && this.subs.tries(r) < GIVE_UP_AFTER) ||
+      (r.unopened > 0 && !r.lost && !this.account.newerLogs.value.has(r.list) && this.logs.tries(r) < GIVE_UP_AFTER) ||
+      (r.local.length > 0 && this.saves.tries(r) < GIVE_UP_AFTER)
+    );
   }
 
   /**
@@ -409,6 +436,18 @@ export class Sync {
     return next;
   }
 
+  /** Seals and stores the list's local edits, after the saves before it. Never waits for `run`, which may be waiting for the network. */
+  private save(r: Replica): Promise<void> {
+    const next = this.saving.then(() => this.seal(r));
+    this.saving = next;
+    return next;
+  }
+
+  /** Edits that couldn't be saved get another try, e.g. now that a key may have arrived. */
+  private saveLeft(): void {
+    for (const r of this.replicas.values()) if (r.local.length > 0) void this.save(r);
+  }
+
   private changed(list: ListId | null): void {
     for (const cb of [...this.listeners]) cb(list);
   }
@@ -420,7 +459,10 @@ export class Sync {
     this.replicas.set(list, r);
     r.doc.doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin === REMOTE) return;
-      if (r.local.push(update) === 1) queueMicrotask(() => void this.run(() => this.seal(r)));
+      r.local.push(update);
+      if (r.saveQueued) return;
+      r.saveQueued = true;
+      queueMicrotask(() => void this.save(r));
     });
     r.doc.subscribe(() => this.changed(list));
     if (this.account.newerLogs.value.has(list)) r.doc.setNewerLog();
@@ -429,8 +471,12 @@ export class Sync {
     return r;
   }
 
-  /** Opens the stored content and the outbox into the document. */
-  private async load(r: Replica): Promise<void> {
+  /**
+   * Opens the stored content and the outbox into the document. What needs a newer log waits for it (`waitForLog`);
+   * `fetched` is `r.unopened` from before the log was brought up to date: if nothing came since, what is still
+   * rejected is rejected for good.
+   */
+  private async load(r: Replica, fetched?: number): Promise<void> {
     const c = await this.store.load(r.list);
     const outbox = await this.store.outbox(r.list);
     r.refused = outbox.some((i) => i.refused !== undefined);
@@ -440,29 +486,59 @@ export class Sync {
     try {
       opened = await this.account.platform.vault.openContents(this.account.handle, r.list, msgs.map(fromWire));
     } catch {
-      return; // the vault has no verified log for it yet; the next reconcile fetches it and loads again
+      return this.waitForLog(r); // the vault has no verified log for it yet
     }
-    r.apply(opened);
+    const waits = fetched === undefined ? opened.some(needsLog) : fetched !== r.unopened;
+    // The first load shows the cache as it is: a head the server never showed us was warned of when it arrived.
+    r.apply(waits && r.loaded ? opened.filter((o) => !needsLog(o)) : opened);
     r.since = c.since;
     r.snapshotCovers = Math.max(0, ...c.snapshots.map((s) => s.coversSeq));
+    r.sinceSnapshot = { updates: 0, bytes: 0 };
     r.counted(c.updates.filter((u) => u.seq > r.snapshotCovers));
     r.rereading = c.since === 0 && c.snapshots.some((s) => s.coversSeq === 0);
     r.loaded = true;
+    if (waits) return this.waitForLog(r);
+    r.unopened = 0;
+    this.logs.done(r);
+    if (fetched !== undefined) this.report(r.list, opened);
+  }
+
+  /** Stored content can't be opened, or not judged, until the log is there: `refetchLog` tries, ever less often. */
+  private waitForLog(r: Replica): void {
+    // The first starts the tries; from then on one is always waiting or under way.
+    if (r.unopened++ === 0) this.logs.failed(r);
+  }
+
+  /** Loads the list again now that its log may be newer. Returns whether it has to be subscribed. */
+  private async reopen(r: Replica, fetched?: number): Promise<boolean> {
+    const { loaded } = r;
+    await this.load(r, fetched);
+    if (r.unopened > 0) return false;
+    await this.requeueStale(r.list);
+    this.maybeSnapshot(r);
+    // Read from the start, but what the server lacks couldn't be told without opening everything: once more.
+    return !loaded || (r.rereading && r.synced);
   }
 
   private async forget(list: ListId): Promise<void> {
     const r = this.replicas.get(list);
     r?.stopTimers();
-    if (r !== undefined) for (const retries of [this.writes, this.subs]) retries.done(r);
+    if (r !== undefined) for (const retries of [this.writes, this.subs, this.logs, this.saves]) retries.done(r);
     this.replicas.delete(list);
+    await this.saving; // one under way would put its edit back into the outbox
     this.unannounced.delete(list);
-    for (const [cid, item] of this.inflight) if (item.list === list) this.inflight.delete(cid);
-    this.waiting = this.waiting.filter((i) => i.list !== list);
-    this.next();
+    this.dropSent(list);
     this.socket?.send({ t: 'unsub', lists: [{ list }] });
     await this.store.forget(list);
     await this.account.platform.vault.forgetList(this.account.handle, list).catch(() => undefined);
     this.changed(null);
+  }
+
+  /** Nothing sent for the list counts as on its way any more. What is in the outbox stays there. */
+  private dropSent(list: ListId): void {
+    for (const [cid, item] of this.inflight) if (item.list === list) this.inflight.delete(cid);
+    this.waiting = this.waiting.filter((i) => i.list !== list);
+    this.next();
   }
 
   /**
@@ -547,11 +623,9 @@ export class Sync {
       if (r === undefined) {
         await this.store.track(s.id);
         fresh.push(await this.addReplica(s.id));
-      } else if (!r.loaded) {
-        await this.load(r);
-        fresh.push(r);
-      }
+      } else if ((!r.loaded || r.unopened > 0) && (await this.reopen(r))) fresh.push(r);
     }
+    this.saveLeft();
     this.subscribe([...back, ...fresh]); // one frame: the server limits them
     for (const r of back) for (const item of await this.store.outbox(r.list)) this.send(item);
     await this.rotateDue(states);
@@ -563,6 +637,7 @@ export class Sync {
   private async weDeleted(r: Replica, inbox: boolean): Promise<boolean> {
     if (inbox && !r.lost) this.account.inboxLost();
     r.lost = true;
+    this.dropSent(r.list); // refused, whether the answer is here yet or not: it goes again if the list comes back
     // Its refused `sub` gets no `synced`, which `settled` would wait for.
     r.catchingUp = r.synced = false;
     if (inbox || r.doc.lost) return false; // the Inbox stays usable, its changes wait in the outbox
@@ -639,6 +714,7 @@ export class Sync {
     void this.run(async () => {
       this.subscribe([...this.replicas.values()].filter((r) => r.loaded));
       this.writes.now();
+      this.saveLeft();
       for (const item of await this.store.outbox()) this.send(item);
       await this.announce();
     });
@@ -740,20 +816,43 @@ export class Sync {
 
   // --- outgoing --------------------------------------------------------
 
-  /** Seals the local edits made since the last call as one update, keeps it in the outbox, and sends it. */
+  /**
+   * Seals the local edits not saved yet as one update, keeps it in the outbox, and sends it. If that fails they stay
+   * in `local`, in memory only: nothing is stored unsealed. Only on the `save` queue.
+   */
   private async seal(r: Replica): Promise<void> {
-    if (r.local.length === 0 || !this.replicas.has(r.list)) return;
-    const update = Y.mergeUpdates(r.local.splice(0));
-    await this.queueUpdate(r, update);
+    r.saveQueued = false;
+    const gone = () => this.replicas.get(r.list) !== r;
+    const n = r.local.length;
+    if (n === 0 || gone()) return;
+    this.saves.trying(r);
+    let items: OutboxItem[];
+    try {
+      items = await this.queueUpdate(r, Y.mergeUpdates(r.local));
+    } catch (e) {
+      if (gone()) return;
+      if (this.saves.tries(r) === 0) this.opts.log(`sync: saving an edit to ${r.list} failed: ${logReason(e)}`);
+      if (!this.stopped) this.saves.failed(r);
+      return this.showUnsynced(r);
+    }
+    r.local.splice(0, n);
+    if (gone()) return;
+    if (this.saves.tries(r) > 0) {
+      this.saves.done(r);
+      this.showUnsynced(r);
+    }
+    for (const item of items) this.send(item);
   }
 
-  private async queueUpdate(r: Replica, update: Uint8Array): Promise<void> {
+  /** Seals an update and stores it in the outbox, in parts if it is large: all of them or none. The caller sends them. */
+  private async queueUpdate(r: Replica, update: Uint8Array): Promise<OutboxItem[]> {
+    const items: OutboxItem[] = [];
     for (const part of splitUpdate(update, MAX_UPDATE_BYTES)) {
       const sealed = await this.account.platform.vault.sealContent(this.account.handle, r.list, 'update', part);
-      const item: OutboxItem = { cid: newCid(), list: r.list, msg: toWire(sealed) };
-      await this.store.queue(item);
-      this.send(item);
+      items.push({ cid: newCid(), list: r.list, msg: toWire(sealed) });
     }
+    await this.store.requeue([], items);
+    return items;
   }
 
   // --- the server lost something ----------------------------------------
@@ -773,7 +872,8 @@ export class Sync {
       const copy = this.replicas.get(id)!;
       Y.applyUpdate(copy.doc.doc, Y.encodeStateAsUpdate(old.doc.doc));
       await this.run(async () => {
-        await this.seal(copy);
+        await this.save(copy);
+        if (copy.local.length > 0) throw new Error('the copy could not be saved');
         await this.forget(list);
       });
       return id;
@@ -797,7 +897,7 @@ export class Sync {
 
   /** Keeps our whole state under number 0 and moves the cursor to the start. */
   private async startOver(r: Replica, genesis?: WireEntry): Promise<void> {
-    await this.seal(r);
+    await this.save(r);
     const sealed = await this.account.platform.vault.sealContent(this.account.handle, r.list, { snapshot: { coversSeq: 0 } }, Y.encodeStateAsUpdate(r.doc.doc));
     await this.store.startOver(r.list, toWire(sealed), genesis);
     r.since = r.snapshotCovers = 0;
@@ -845,7 +945,8 @@ export class Sync {
     theirs.on('update', (u: Uint8Array) => missing.push(u));
     Y.applyUpdate(theirs, Y.encodeStateAsUpdate(r.doc.doc));
     theirs.destroy();
-    if (missing.length > 0) await this.queueUpdate(r, Y.mergeUpdates(missing));
+    if (missing.length === 0) return;
+    for (const item of await this.queueUpdate(r, Y.mergeUpdates(missing))) this.send(item);
   }
 
   /**
@@ -856,6 +957,8 @@ export class Sync {
   private send(item: OutboxItem & { coversSeq?: number }, probe = false): void {
     if (item.refused !== undefined) return;
     if (this.socket === null || this.unannounced.has(item.list) || this.replicas.get(item.list)?.lost) return;
+    // Just saved and sent, and also found in the outbox by whoever sends all of it.
+    if (this.inflight.has(item.cid) || this.waiting.some((i) => i.cid === item.cid)) return;
     const r = this.replicas.get(item.list);
     if (!probe && r !== undefined && this.writes.waiting(r) && (!r.takesOthers || r.failed.has(item.cid))) return;
     if (!probe && this.inflight.size >= MAX_INFLIGHT) return void this.waiting.push(item);
@@ -910,7 +1013,7 @@ export class Sync {
   }
 
   private showUnsynced(r: Replica): void {
-    r.doc.setUnsynced(r.refused || this.writes.tries(r) >= UNSYNCED_AFTER);
+    r.doc.setUnsynced(r.refused || Math.max(this.writes.tries(r), this.saves.tries(r)) >= UNSYNCED_AFTER);
   }
 
   /** Room in flight: the next waiting writes go. */
@@ -921,6 +1024,9 @@ export class Sync {
   /** Sync §7: after enough has accumulated, and after a random wait, upload the full state. */
   private maybeSnapshot(r: Replica): void {
     const { updates, bytes } = this.opts.snapshotAfter;
+    // It would claim to cover stored content that it lacks.
+    const incomplete = () => r.unopened > 0 || r.rereading;
+    if (incomplete()) return;
     // A list this app is too old for gets nothing from it, snapshots included.
     if (r.catchingUp || r.snapshotTimer !== undefined || r.since <= r.snapshotCovers || r.doc.updateNeeded) return;
     if (r.sinceSnapshot.updates < updates && r.sinceSnapshot.bytes < bytes) return;
@@ -928,7 +1034,7 @@ export class Sync {
       () =>
         void this.run(async () => {
           r.snapshotTimer = undefined;
-          if (this.socket === null || !this.replicas.has(r.list)) return;
+          if (this.socket === null || !this.replicas.has(r.list) || incomplete()) return;
           // Covers what was delivered in order; the state may hold more (our own edits), which merging tolerates.
           const coversSeq = r.since;
           const body = Y.encodeStateAsUpdate(r.doc.doc);
@@ -982,7 +1088,7 @@ export class Sync {
     }
   }
 
-  /** Catch-up is complete: open everything it brought in one batch (Sync §4). */
+  /** Catch-up is complete: store everything it brought, then open it in one batch (Sync §4). */
   private async caughtUp(r: Replica, head: number, sinceSig?: string): Promise<void> {
     if (this.rereads.has(r)) return;
     if (sinceSig !== undefined && r.since > 0) {
@@ -1004,14 +1110,19 @@ export class Sync {
     r.synced = true;
     const fresh = updates.filter((u) => u.seq > r.since);
     const msgs = [...(snapshot === undefined ? [] : [snapshot.msg]), ...fresh.map((u) => u.msg)];
-    const opened = msgs.length > 0 ? await this.open(r.list, msgs) : [];
-    r.apply(opened);
     const since = Math.max(r.since, head);
-    // Before the cursor moves: cut off in between, the list is read from the start again and nothing is missed.
-    if (r.rereading) await this.sendMissing(r, opened);
-    r.rereading = false;
-    await this.store.delivered(r.list, since, updates.find((u) => u.seq === since)?.msg.sig, fresh, snapshot);
-    r.since = since;
+    const sig = updates.find((u) => u.seq === since)?.msg.sig;
+    // Read from the start, the cursor moves last: cut off before what the server lacks is queued, it is read again.
+    await this.store.delivered(r.list, r.rereading ? 0 : since, sig, fresh, snapshot);
+    if (!r.rereading) r.since = since;
+    const opened = msgs.length > 0 ? await this.open(r, msgs) : [];
+    r.apply(opened);
+    if (r.rereading && r.unopened === 0) {
+      await this.sendMissing(r, opened);
+      await this.store.delivered(r.list, since, sig, []);
+      r.since = since;
+      r.rereading = false;
+    }
     if (snapshot !== undefined && snapshot.coversSeq > r.snapshotCovers) {
       r.snapshotCovers = snapshot.coversSeq;
       r.sinceSnapshot = { updates: 0, bytes: 0 };
@@ -1024,7 +1135,10 @@ export class Sync {
 
   /** A live update. One with an older epoch than ours is applied, with a warning (E2EE §4.4, §7). */
   private async live(r: Replica, seq: number, msg: WireMsg): Promise<void> {
-    const [opened] = await this.open(r.list, [msg]);
+    // While rereading the cursor stays at the start, see `caughtUp`.
+    await this.store.delivered(r.list, r.rereading ? 0 : seq, msg.sig, [{ seq, msg }]);
+    if (!r.rereading) r.since = seq;
+    const [opened] = await this.open(r, [msg]);
     if (opened !== undefined && 'body' in opened) {
       r.apply([opened]);
       const { epoch } = await this.account.platform.vault.listState(this.account.handle, r.list);
@@ -1033,34 +1147,79 @@ export class Sync {
         this.reconcileSoon();
       }
     }
-    await this.store.delivered(r.list, seq, msg.sig, [{ seq, msg }]);
-    r.since = seq;
     r.counted([{ msg }]);
     this.maybeSnapshot(r);
   }
 
   /**
-   * Opens content in one vault call. Content under an epoch, by a member,
-   * or citing a log head the verified log doesn't know yet means the log
-   * is behind: catch it up and try those once more. A head still unknown
-   * after that is one the server doesn't show us: the content is applied,
-   * with a `log-fork` warning (E2EE §4.4).
+   * Opens stored content in one vault call. Content under an epoch, by a
+   * member, or citing a log head the verified log doesn't know yet means the
+   * log is behind: catch it up and try those once more. If it can't be
+   * fetched now, they wait for it (`waitForLog`). A head still unknown after
+   * that is one the server doesn't show us: the content is applied, with a
+   * `log-fork` warning (E2EE §4.4).
    */
-  private async open(list: ListId, msgs: WireMsg[]): Promise<OpenedContent[]> {
-    const { vault } = this.account.platform;
-    const opened = await vault.openContents(this.account.handle, list, msgs.map(fromWire));
-    const behind = (o: OpenedContent) => ('rejected' in o ? o.rejected === 'no-key' || o.rejected === 'not-member' : !o.headKnown);
-    const retry = opened.flatMap((o, i) => (behind(o) ? [i] : []));
+  private async open(r: Replica, msgs: WireMsg[]): Promise<OpenedContent[]> {
+    const vaultOpen = (m: WireMsg[]) => this.account.platform.vault.openContents(this.account.handle, r.list, m.map(fromWire));
+    let opened: OpenedContent[];
+    try {
+      opened = await vaultOpen(msgs);
+    } catch (e) {
+      this.waitForLog(r);
+      throw e;
+    }
+    const retry = opened.flatMap((o, i) => (needsLog(o) ? [i] : []));
     if (retry.length > 0) {
-      await catchUp(this.account, list);
-      const again = await vault.openContents(this.account.handle, list, retry.map((i) => fromWire(msgs[i]!)));
+      // Waiting already: `refetchLog` has the next try, however much arrives meanwhile.
+      if (r.unopened > 0 || !(await this.fetchLog(r))) {
+        this.waitForLog(r);
+        // Also what opened but cites a head we don't know: shown now, it would come without the warning it may call for.
+        return opened.filter((o) => !needsLog(o));
+      }
+      const again = await vaultOpen(retry.map((i) => msgs[i]!));
       retry.forEach((i, j) => (opened[i] = again[j]!));
     }
+    this.report(r.list, opened);
+    return opened;
+  }
+
+  /** What was opened with the log up to date: logs what is rejected for good, and warns of heads the server doesn't show us. */
+  private report(list: ListId, opened: OpenedContent[]): void {
     for (const o of opened) if ('rejected' in o) this.opts.log(`sync: rejected content in ${list}: ${o.rejected}`);
     // Once per list: every later update from that member cites the same history.
     const warned = this.account.warnings.value.some((w) => w.kind === 'log-fork' && w.list === list);
     if (!warned && opened.some((o) => 'body' in o && !o.headKnown)) this.account.warn([{ kind: 'log-fork', list }]);
-    return opened;
+  }
+
+  /** Brings the list's log up to date; whether that worked. */
+  private async fetchLog(r: Replica): Promise<boolean> {
+    try {
+      await catchUp(this.account, r.list);
+    } catch (e) {
+      if (this.logs.tries(r) < 2) this.opts.log(`sync: fetching the log of ${r.list} failed: ${logReason(e)}`);
+      return false;
+    }
+    this.saveLeft(); // it may have brought the key they need
+    return true;
+  }
+
+  /** The next try for a list that waits for its log. Not on the queue, so a request that hangs holds up no other list. */
+  private async refetchLog(r: Replica): Promise<void> {
+    // A connect refreshes every log anyway (`reconcile`), so nothing is asked before it and nothing extra at it.
+    if (this.socket === null) return this.logs.failed(r);
+    const { unopened } = r;
+    const fetched = await this.fetchLog(r);
+    await this.run(async () => {
+      if (this.replicas.get(r.list) !== r) {
+        // Forgotten meanwhile: the vault forgets what this brought, too.
+        if (fetched && !this.replicas.has(r.list)) await this.account.platform.vault.forgetList(this.account.handle, r.list);
+        return;
+      }
+      if (this.stopped || r.unopened === 0) return;
+      if (fetched && (await this.reopen(r, unopened))) this.subscribe([r]);
+      // Only an app update can read a log from a newer app.
+      if (r.unopened > 0 && !this.account.newerLogs.value.has(r.list)) this.logs.failed(r);
+    });
   }
 
   private async acked(cid: string, seq: number): Promise<void> {
@@ -1081,7 +1240,7 @@ export class Sync {
     // arrived on this connection, an ack comes after every update to the
     // list with a lower seq, so `since` may move to ours. Otherwise a device
     // that writes alone would never move it, nor ever snapshot.
-    const advance = r !== undefined && r.synced && seq > r.since;
+    const advance = r !== undefined && r.synced && !r.rereading && seq > r.since;
     await this.store.acked(item, seq, advance ? seq : undefined);
     if (r !== undefined) {
       if (advance) r.since = seq;
@@ -1143,9 +1302,18 @@ export class Sync {
 
   /** Sync §5 `stale-epoch`: fetch the log, then re-seal the list's outbox under the new epoch and resend. */
   private async reseal(list: ListId): Promise<void> {
+    const r = this.replicas.get(list);
+    if (r === undefined) return;
+    if (r.unopened > 0 || !(await this.fetchLog(r))) return this.waitForLog(r); // `reopen` re-seals once it is there
+    await this.requeueStale(list);
+  }
+
+  /** Re-seals what the outbox holds under an older epoch than the verified log's, and sends it. */
+  private async requeueStale(list: ListId): Promise<void> {
     const { vault } = this.account.platform;
-    const { epoch } = await catchUp(this.account, list);
     const items = await this.store.outbox(list);
+    if (items.length === 0) return;
+    const { epoch } = await vault.listState(this.account.handle, list);
     const opened = await vault.openContents(this.account.handle, list, items.map((i) => fromWire(i.msg)));
     const old: OutboxItem[] = [];
     const fresh: OutboxItem[] = [];
@@ -1162,6 +1330,9 @@ export class Sync {
     for (const item of fresh) this.send(item);
   }
 }
+
+/** It may open, or be placed, once the log is up to date. */
+const needsLog = (o: OpenedContent) => ('rejected' in o ? o.rejected === 'no-key' || o.rejected === 'not-member' : !o.headKnown);
 
 /** Writes in flight at once on a socket, well under the server's per-socket limits (Sync §6). */
 const MAX_INFLIGHT = 20;

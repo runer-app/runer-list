@@ -106,6 +106,8 @@ async function refreshList(account: Account, g: GroupView): Promise<ListState> {
  */
 export async function catchUp(account: Account, list: ListId, path = `/v1/groups/${list}/log`): Promise<ListState> {
   const { vault } = account.platform;
+  // Known to hold an entry only a newer app can read: fetching it again can't help before the app is updated.
+  if (account.newerLogs.value.has(list)) throw new VaultError('Unsupported', 'made by a newer app');
   const ours = await verified(account, list);
   const entries: SignedEntry[] = [];
   for (let from = ours?.head.seq ?? 0; ; ) {

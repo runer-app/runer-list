@@ -212,6 +212,22 @@ describe('a list the server no longer lists', () => {
     expect(c.sync.lists()).toHaveLength(2);
   });
 
+  test('keep, before the server has answered what was sent to the lost list: it is sent again', async () => {
+    const { a, b, list } = await pair();
+    await a.sync.stop();
+    const real = server.handle.bind(server);
+    server.handle = async (s, f) => {
+      if (f.t !== 'update' || server.groups.has(list)) return real(s, f);
+    };
+    lose(list);
+    b.sync.doc(list)!.addTask('unanswered');
+    await until('the question', () => b.sync.doc(list)?.lost === true);
+    expect(await b.sync.store.outbox(list)).toHaveLength(1);
+    await b.sync.keep(list);
+    await until('the edit on the server', async () => (await b.sync.store.outbox(list)).length === 0, 1000);
+    await b.sync.settled();
+  });
+
   test('keep, for a list with more in its log, as a shared one: a new private list with everything in it', async () => {
     const { a, b, list } = await pair();
     await createInvite(a.sync.account, list, 'Groceries', ''); // enough to make the log longer

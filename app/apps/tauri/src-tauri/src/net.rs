@@ -40,6 +40,16 @@ const PROTOCOL_HEADER: &str = "runer-protocol";
 /// even if nothing closed it: three pings are missing.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 
+/// A server that can't be reached is given up on after this long.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a request may go without receiving anything, its answer's start included. Not a limit on the whole
+/// request: a long log on a slow line still arrives.
+const REQUEST_SILENCE: Duration = Duration::from_secs(30);
+
+/// For the whole WebSocket handshake: name, TCP, TLS and upgrade.
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(15);
+
 type Sockets = Arc<Mutex<HashMap<u32, mpsc::UnboundedSender<Message>>>>;
 
 pub struct Net {
@@ -53,9 +63,26 @@ pub struct Net {
 impl Net {
     pub fn new() -> Self {
         let tls = tls_config(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() });
-        let client = reqwest::Client::builder().use_preconfigured_tls((*tls).clone()).build().expect("HTTP client");
+        let client = http_client(&tls, CONNECT_TIMEOUT, REQUEST_SILENCE);
         Self { client, tls, jar: Jar::default(), sockets: Arc::default(), next: AtomicU32::new(1) }
     }
+}
+
+fn http_client(tls: &rustls::ClientConfig, connect: Duration, silence: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls.clone())
+        .connect_timeout(connect)
+        .read_timeout(silence)
+        .build()
+        .expect("HTTP client")
+}
+
+/// `connecting`, given up on after `limit`.
+async fn within<T, E: std::fmt::Display>(
+    limit: Duration,
+    connecting: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, connecting).await.map_err(|_| network("timed out"))?.map_err(network)
 }
 
 /// aws-lc-rs, with the key exchange groups in order of preference: the hybrid
@@ -197,7 +224,8 @@ pub async fn net_socket_open(
         req.headers_mut().insert(COOKIE, c);
     }
     let tls = Some(tokio_tungstenite::Connector::Rustls(net.tls.clone()));
-    let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, tls).await.map_err(network)?;
+    let connecting = tokio_tungstenite::connect_async_tls_with_config(req, None, false, tls);
+    let (socket, _) = within(SOCKET_TIMEOUT, connecting).await?;
     let (mut sink, stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
     let id = net.next.fetch_add(1, Ordering::Relaxed);
@@ -362,6 +390,62 @@ mod tests {
             Some((Ok(frame), n + 1))
         }));
         assert_eq!(read(frames, Duration::from_millis(500), &Notify::new()), (1005, String::new()));
+    }
+
+    /// A local server that takes connections and runs `answer` on each; its address.
+    fn listen(answer: fn(std::net::TcpStream)) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                std::thread::spawn(move || answer(s));
+            }
+        });
+        addr
+    }
+
+    fn quiet(s: std::net::TcpStream) {
+        std::thread::sleep(Duration::from_secs(20));
+        drop(s);
+    }
+
+    fn get(addr: &str, silence: Duration) -> reqwest::Result<String> {
+        let tls = tls_config(rustls::RootCertStore::empty());
+        let client = http_client(&tls, Duration::from_secs(5), silence);
+        tauri::async_runtime::block_on(async { client.get(format!("http://{addr}/")).send().await?.text().await })
+    }
+
+    #[test]
+    fn a_request_nobody_answers_times_out() {
+        let started = std::time::Instant::now();
+        assert!(get(&listen(quiet), Duration::from_millis(200)).unwrap_err().is_timeout());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_slow_answer_that_keeps_moving_arrives() {
+        use std::io::{Read, Write};
+        // Eight bytes 150 ms apart take longer than the 600 ms limit, which each one resets.
+        let addr = listen(|mut s| {
+            let _ = s.read(&mut [0; 1024]);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n").unwrap();
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(150));
+                s.write_all(b"x").unwrap();
+            }
+        });
+        assert_eq!(get(&addr, Duration::from_millis(600)).unwrap(), "xxxxxxxx");
+    }
+
+    #[test]
+    fn a_websocket_upgrade_nobody_answers_times_out() {
+        let url = format!("ws://{}/v1/sync", listen(quiet));
+        let e = tauri::async_runtime::block_on(within(
+            Duration::from_millis(200),
+            tokio_tungstenite::connect_async_tls_with_config(url, None, false, None),
+        ))
+        .unwrap_err();
+        assert_eq!(serde_json::to_value(&e).unwrap()["code"], "network");
     }
 
     #[test]

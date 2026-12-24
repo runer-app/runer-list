@@ -193,10 +193,6 @@ export class ContentStore {
     return out;
   }
 
-  async queue(item: OutboxItem): Promise<void> {
-    await this.store.put('outbox', `${this.prefix(item.list)}${item.cid}`, toBytes(item.msg));
-  }
-
   /** The server stored an outbox item at `seq`: it becomes ordinary content, and the cursor moves to `since` if given. */
   async acked(item: OutboxItem, seq: number, since?: number): Promise<void> {
     await this.store.tx(async (tx) => {
@@ -208,7 +204,7 @@ export class ContentStore {
     });
   }
 
-  /** Replaces outbox items, e.g. re-sealed under a new epoch. */
+  /** Adds sealed updates to the outbox in one transaction, in place of `old`: those re-sealed under a new epoch. */
   async requeue(old: OutboxItem[], fresh: OutboxItem[]): Promise<void> {
     await this.store.tx(async (tx) => {
       for (const o of old) await tx.delete('outbox', `${this.prefix(o.list)}${o.cid}`);
