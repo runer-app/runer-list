@@ -238,6 +238,28 @@ describe('the list editor', () => {
     expect(panel()).not.toBeNull();
   });
 
+  test('emptying a task and pressing Backspace or Enter removes it and closes its detail; one removed elsewhere says so', async () => {
+    server = new MemoryServer();
+    const core = await person();
+    const id = await openList(core, 'Errands');
+    const panel = () => screen.queryByRole('complementary', { name: 'Task' });
+    for (const key of ['Backspace', 'Enter']) {
+      core.list(id).addTask(key);
+      const field = await screen.findByDisplayValue(key);
+      field.focus();
+      await fireEvent.click(field);
+      expect(panel()).not.toBeNull();
+      await fireEvent.input(field, { target: { value: '' } });
+      await fireEvent.keyDown(field, { key });
+      await waitFor(() => expect(panel()).toBeNull());
+      expect(shape(core, id).filter(([kind]) => kind === 'task')).toEqual([]);
+    }
+    const other = core.list(id).addTask('gone soon');
+    await fireEvent.click(await screen.findByDisplayValue('gone soon'));
+    core.list(id).remove(other);
+    await waitFor(() => expect(within(panel()!).getByRole('status').textContent).toContain('isn’t here any more'));
+  });
+
   test('Shift+Enter is a newline inside a block; Enter starts the next block', async () => {
     server = new MemoryServer();
     const core = await person();

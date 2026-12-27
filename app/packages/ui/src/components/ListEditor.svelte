@@ -37,6 +37,7 @@
     names = {},
     me,
     open,
+    close,
     selected,
     showDone = false,
   }: {
@@ -47,6 +48,8 @@
     me: string;
     /** A task's detail: due, reminder, assignee, move, delete. Opened by clicking its title, or ⌘/Ctrl+Enter. */
     open: (id: string) => void;
+    /** Closes the side panel, when the task in it is removed here. */
+    close?: (() => void) | undefined;
     /** The task open in the side panel. */
     selected?: string | undefined;
     /** Done tasks are shown in place; otherwise they're hidden (the open one and the focused one stay). */
@@ -251,6 +254,7 @@
     const prev = itemAt(index - 1);
     const next = itemAt(index + 1);
     list.remove(id);
+    if (selected === id) close?.();
     if (prev?.type === 'note' && next?.type === 'note') {
       writeNote(prev.id, [...parseLines(prev.title), ...parseLines(next.title)]);
       list.remove(next.id);

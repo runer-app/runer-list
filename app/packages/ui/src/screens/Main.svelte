@@ -309,6 +309,7 @@
           {core}
           id={view.id}
           open={select}
+          close={() => (selected = null)}
           selected={selected?.id}
           back={view.id === core.inbox ? undefined : { label: t(`nav.${listFrom}`), go: () => go({ name: listFrom }) }}
           gone={() => go({ name: 'lists' })}

@@ -20,6 +20,7 @@
     core,
     id,
     open,
+    close,
     selected,
     back,
     gone,
@@ -27,6 +28,8 @@
     core: ClientCore;
     id: ListId;
     open: (list: ListId, item: string) => void;
+    /** Closes the side panel. */
+    close?: (() => void) | undefined;
     /** The task open in the side panel. */
     selected?: string | undefined;
     /** Phones, which have no sidebar: the way back to the page the list was opened from, named by `label`. */
@@ -152,7 +155,7 @@
 
 {#key id}
   <div inert={locked !== undefined}>
-    <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} />
+    <ListEditor {list} items={content.items} {members} {names} me={core.me} {selected} {showDone} open={(item) => open(id, item)} {close} />
   </div>
 {/key}
 
