@@ -4,4 +4,8 @@ ignore = [
   # glib 0.18 `VariantStrIter` is unsound. It comes only through Tauri's Linux
   # stack (gtk-rs 0.18), which Tauri 2 pins; the app never calls that iterator.
   "RUSTSEC-2024-0429",
+  # zbus before 6.9: a malformed message from another program on the same
+  # computer can cut the app off from D-Bus. Linux only, through Tauri's
+  # plugins, which don't all use a fixed version yet.
+  "RUSTSEC-2026-0724",
 ]
