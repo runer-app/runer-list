@@ -228,6 +228,7 @@ const core = {
   ),
   keyChangeSeen: async () => core.keyChange.set(null),
   changeAccountKey: async () => ({ accountKeyWords: [] }),
+  unsent: async () => null,
   signOut: inert,
   stop: inert,
   notifications: permission,

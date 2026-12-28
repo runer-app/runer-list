@@ -23,7 +23,7 @@ import { Writable, type Readable } from '../readable.js';
 import { planReminders } from '../reminders/plan.js';
 import { searchLists, type SearchHit } from '../search/search.js';
 import { addMember, createInvite, removeMember, revokeInvite, type CreatedInvite } from '../sync/members.js';
-import { Sync, type ConnectionState, type SyncOptions } from '../sync/sync.js';
+import { Sync, type ConnectionState, type SyncOptions, type Unsent } from '../sync/sync.js';
 import { addDays, localDateString } from '../views/dates.js';
 import { inOrder, myTasksView, openTaskCount, todayView, type MyTasks, type TaskRef } from '../views/views.js';
 
@@ -330,6 +330,11 @@ export class ClientCore {
       const have = doc.person(this.me);
       if (overwrite ? (have ?? '') !== name : have === undefined && name !== '' && this.sync.hasContent(id)) doc.setPerson(this.me, name);
     }
+  }
+
+  /** What signing out would lose for good, after a few seconds for what can still go out (`Sync.unsent`). */
+  unsent(sending?: () => void): Promise<Unsent | null> {
+    return this.sync.unsent(sending);
   }
 
   /** Stops syncing and forgets the account and its content on this device. */

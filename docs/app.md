@@ -123,6 +123,7 @@ class ClientCore {
 
   server: ServerUrl;
   me: string;                                     // our identity_sign_pub
+  unsent(sending?: () => void): Promise<'lists' | 'edits' | null>; // what signing out would lose for good
   signOut(): Promise<void>;
   changeAccountKey(): Promise<{ accountKeyWords: string[] }>;
   keyChange: Readable<KeyChange | null>;          // unconfirmed, kept (not replaced), or the new words until keyChangeSeen()
@@ -460,7 +461,7 @@ So a compromised webview can act as the user while the compromise lasts, but it 
 | Scheduled reminders | OS notification store, plaintext (§7.2) |
 | The log (`debug.log`, at most 256 KB; `debug.ids`, the ids behind its labels) | App data directory, plaintext; holds no content |
 
-The vault store is a SQLite file written from Rust (memory in Node); TypeScript can't read or roll it back. Sign-out (`Sync.signOut`) deletes the account from the vault, all its `LocalStore` rows, its scheduled notifications and the widget's file, and empties the log.
+The vault store is a SQLite file written from Rust (memory in Node); TypeScript can't read or roll it back. Sign-out (`Sync.signOut`) deletes the account from the vault, all its `LocalStore` rows, its scheduled notifications and the widget's file, and empties the log. Before that, Settings warns of what only this device has (`Sync.unsent`): edits not on the server, refused ones included, and lists the server doesn't have. While connected, what can still go out gets 3 seconds first.
 
 The log says what the app did, so a problem on someone's device can be read there: start, version and OS kind, foreground and background, sign-in and sign-out, the sync's connection and catch-up, updates, every step of a reminder, uncaught errors and panics. It stays on the device; Settings → Support → Show log shows it with Copy and Clear. Report a problem (`report_problem` in `lib.rs`) opens a mail draft to support with the app version, platform, sync server and the log's newest lines, read in Rust and trimmed so the `mailto:` link stays under 2,000 characters; the app sends nothing, the user sends the mail or not. When the mail app can't be opened, Settings shows the address with Copy. It holds events, counts and durations. Content, list names, keys, invite ids and the account key never reach it; `debuglog.rs` replaces anything shaped like an id with a label that means something only within this log (`list-1`), errors are reduced to a code or fixed text (`logReason`), and reminder lines hold no title, list or absolute time.
 

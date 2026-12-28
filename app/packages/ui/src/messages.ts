@@ -346,7 +346,7 @@ const en = {
   'settings.hideKey': 'Hide',
   'settings.keyNote': 'We can’t reset it for you. Keep a copy somewhere safe.',
   'settings.changeKey': 'Replace key…',
-  'settings.changeKeyWarning': 'You’ll get 12 new words, and the old ones stop working. Every other device is signed out and needs the new words.',
+  'settings.changeKeyWarning': 'You’ll get 12 new words, and the old ones stop working. Every other device is signed out and needs the new words. Open the app on them first, so their changes sync.',
   'settings.changeKeyConfirm': 'Replace key',
   'settings.keyUnconfirmed':
     'Your new account key isn’t confirmed yet. Your old words may have stopped working. Stay signed in on this device: {product} checks again when it connects, and then shows you which words to keep.',
@@ -391,6 +391,9 @@ const en = {
   'settings.signOutHere': 'Sign out of this device',
   'settings.signOut': 'Sign out',
   'settings.signOutWarning': 'Your lists are removed from this device. You need your account key to sign in again.',
+  'settings.signOutSending': 'Sending your latest changes…',
+  'settings.signOutLosesEdits': 'Some changes here haven’t synced. Signing out deletes them for good.',
+  'settings.signOutLosesLists': 'Some lists are only on this device. Signing out deletes them for good, with any changes that haven’t synced.',
   'settings.signOutConfirm': 'Sign out',
   'settings.deleteAccountLead': 'Delete your account and everything in it',
   'settings.deleteAccount': 'Delete account',

@@ -28,6 +28,9 @@ import { ContentStore, fromWire, toWire, type OutboxItem, type WireEntry, type W
 /** `update-app` / `update-server`: the server can't serve this app (`updateNeeded`); sync has stopped. */
 export type ConnectionState = 'offline' | 'connecting' | 'online' | 'signed-out' | 'update-app' | 'update-server';
 
+/** What only this device has: whole lists (perhaps edits too), or just edits. */
+export type Unsent = 'lists' | 'edits';
+
 export interface SyncOptions {
   /** Sync §7: snapshot after this many updates or bytes since the last snapshot. */
   snapshotAfter?: { updates: number; bytes: number };
@@ -43,6 +46,8 @@ export interface SyncOptions {
   wakeMs?: number;
   /** Sync §4: the wait before a list is read from the start a second time; doubles up to 60 times this. */
   rereadMs?: number;
+  /** How long `unsent` lets what is on its way go out. */
+  unsentMs?: number;
   /** Where to report what the engine does. Goes to a file on the device: events, counts and `logReason`s, never content. */
   log?: (message: string) => void;
 }
@@ -125,6 +130,7 @@ const DEFAULTS = {
   headRefreshMs: 60 * 60 * 1000,
   wakeMs: 20_000,
   rereadMs: 60_000,
+  unsentMs: 3000,
   log: () => undefined,
 } satisfies Required<SyncOptions>;
 
@@ -284,6 +290,36 @@ export class Sync {
     this.saveLeft();
     await this.saving;
     await this.queue;
+  }
+
+  /**
+   * What a sign-out would lose for good, or `null`. While connected, what can still go out gets `unsentMs` to do so
+   * first; `sending` is called if that takes a wait. Never waits for the queue, which may be waiting for the network.
+   */
+  async unsent(sending?: () => void): Promise<Unsent | null> {
+    const end = Date.now() + this.opts.unsentMs;
+    for (let first = true; ; first = false) {
+      const { left, coming } = await this.onlyHere();
+      const connected = this.state.value === 'online' || this.state.value === 'connecting';
+      if (!coming || !connected || Date.now() >= end) return left;
+      if (first) sending?.();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /** What the server doesn't have, and whether some of it can still go out by itself. */
+  private async onlyHere(): Promise<{ left: Unsent | null; coming: boolean }> {
+    const stuck = (r: Replica | undefined) => r !== undefined && (r.lost || r.doc.noRoom);
+    const replicas = [...this.replicas.values()];
+    // Memory before the outbox: an edit moves from the one to the other, and must be seen in one of them.
+    const lists = replicas.filter((r) => r.lost || this.unannounced.has(r.list));
+    // While rereading, what the server lacks isn't known yet.
+    const edited = replicas.filter((r) => r.local.length > 0 || r.rereading);
+    const outbox = await this.store.outbox();
+    return {
+      left: lists.length > 0 ? 'lists' : edited.length > 0 || outbox.length > 0 ? 'edits' : null,
+      coming: [...lists, ...edited].some((r) => !stuck(r)) || outbox.some((i) => i.refused === undefined && !stuck(this.replicas.get(i.list))),
+    };
   }
 
   /** Sign-out: stops, deletes this account's content here, then signs out of the account. */

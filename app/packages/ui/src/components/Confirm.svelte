@@ -19,6 +19,7 @@
     detail,
     person,
     confirmLabel,
+    wait = false,
     run,
     look = 'button',
     asking = $bindable(false),
@@ -28,10 +29,12 @@
     question?: string;
     warning: string;
     /** A quieter second line. */
-    detail?: string;
+    detail?: string | undefined;
     /** Whose avatar tops the dialog. */
     person?: { id: string; initial: string };
     confirmLabel: string;
+    /** The confirm button can't be pressed yet; cancel can. */
+    wait?: boolean;
     run: () => Promise<void> | void;
     look?: 'button' | 'text' | 'link' | 'outline' | 'none';
     /** Whether the dialog is up; bind it to open the dialog from elsewhere (`look="none"` has no button of its own). */
@@ -85,12 +88,12 @@
       {#if person}<span class="who"><Avatar id={person.id} initial={person.initial} size={40} /></span>{/if}
     {/snippet}
     <p class="warning">{warning}</p>
-    {#if detail}<p class="detail">{detail}</p>{/if}
+    <p class="detail" class:empty={!detail} role="status">{detail}</p>
     {#if error !== ''}<p class="error" role="alert">{error}</p>{/if}
     <div class="buttons">
       <!-- svelte-ignore a11y_autofocus -->
       <button class="cancel" onclick={close} disabled={busy} autofocus>{t('common.cancel')}</button>
-      <button class="confirm" onclick={go} disabled={busy}>{confirmLabel}</button>
+      <button class="confirm" onclick={go} disabled={busy || wait}>{confirmLabel}</button>
     </div>
   </Dialog>
 {/if}
@@ -146,6 +149,9 @@
   .detail {
     color: var(--text-muted);
     font-size: 13px;
+  }
+  .detail.empty {
+    margin: 0;
   }
   .error {
     color: var(--danger);

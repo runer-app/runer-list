@@ -1767,16 +1767,24 @@ describe('settings', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Reveal' }));
     expect(await screen.findByRole('list', { name: 'Your account key' })).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Replace key…' }));
+    expect(screen.getByText(/Open the app on them first, so their changes sync\.$/)).toBeTruthy();
     await fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Replace key' }));
 
     expect(await screen.findByText(/^Your new account key isn’t confirmed yet\./)).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Your account key' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
+    server.offline = true;
+    server.drop();
+    core.list(core.inbox).addTask('unsent');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     const leaving = within(screen.getByRole('alertdialog', { name: 'Sign out' }));
     expect(leaving.getByText(/you may never get back into your account/)).toBeTruthy();
+    // Both apply: the key's warning stays the main one.
+    await waitFor(() => expect(leaving.getByRole('status').textContent).toMatch(/^Some changes here haven’t synced\./));
+    expect(leaving.getByText(/you may never get back into your account/).className).toContain('warning');
     await fireEvent.click(leaving.getByRole('button', { name: 'Cancel' }));
 
+    server.offline = false;
     cut = false;
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Your account key' }));
@@ -1788,6 +1796,51 @@ describe('settings', () => {
     await fireEvent.click(dialog.getByRole('button', { name: 'I’ve written them down' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(await screen.findByRole('button', { name: 'Reveal' })).toBeTruthy();
+  });
+
+  test('sign out says what would be lost, after what can still go out has gone', async () => {
+    server = new MemoryServer();
+    const { core } = await signedIn();
+    const list = await core.createList('Groceries');
+    await fireEvent.click(nav().getByRole('button', { name: 'Settings' }));
+    const question = () => within(screen.getByRole('alertdialog', { name: 'Sign out' }));
+    const confirm = () => question().getByRole('button', { name: 'Sign out' }) as HTMLButtonElement;
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    const cancel = () => fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
+    const line = () => question().getByRole('status').textContent;
+
+    // On its way: said, and gone once it is out.
+    let answer!: (left: null) => void;
+    const real = core.unsent.bind(core);
+    core.unsent = (sending) => (sending?.(), new Promise((r) => (answer = r)));
+    await open();
+    await waitFor(() => expect(line()).toBe('Sending your latest changes…'));
+    expect(confirm().disabled).toBe(true);
+    answer(null);
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    expect(line()).toBe('');
+    expect(question().getByText(/^Your lists are removed from this device\./)).toBeTruthy();
+    await cancel();
+
+    core.unsent = () => Promise.reject(new Error('the check failed'));
+    await open();
+    await waitFor(() => expect(line()).toMatch(/^Some changes here haven’t synced\./));
+    await cancel();
+
+    core.unsent = real;
+    server.offline = true;
+    server.drop();
+    await waitFor(() => expect(value(core.connection)).toBe('offline'));
+    core.list(list).addTask('milk');
+    await open();
+    await waitFor(() => expect(line()).toBe('Some changes here haven’t synced. Signing out deletes them for good.'));
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    await cancel();
+
+    await core.createList('Trip');
+    await open();
+    await waitFor(() => expect(line()).toMatch(/^Some lists are only on this device\./));
+    expect(confirm().disabled).toBe(false);
   });
 
   test('a device signed out from another one says so, and stays that way', async () => {

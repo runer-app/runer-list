@@ -109,6 +109,30 @@
     trying = false;
   }
 
+  // Each time the sign-out question opens: what it would lose. The button waits for the answer, which has a time limit.
+  let leaving = $state(false);
+  let unsent = $state<'checking' | 'sending' | 'edits' | 'lists' | null>(null);
+  $effect(() => {
+    if (!leaving) return;
+    let live = true;
+    const show = (now: typeof unsent) => {
+      if (live) unsent = now;
+    };
+    show('checking');
+    // Not knowing is no reason to stay silent.
+    core.unsent(() => show('sending')).then(show, () => show('edits'));
+    return () => (live = false);
+  });
+  const signOutDetail = $derived(
+    unsent === 'sending'
+      ? t('settings.signOutSending')
+      : unsent === 'edits'
+        ? t('settings.signOutLosesEdits')
+        : unsent === 'lists'
+          ? t('settings.signOutLosesLists')
+          : undefined,
+  );
+
   // Redraws the switches and choices after a failed save, so they show what is kept and not what was pressed.
   let unsaved = $state(0);
 
@@ -349,6 +373,9 @@
         look="outline"
         label={t('settings.signOut')}
         warning={t(keyChange.current === 'unconfirmed' ? 'settings.signOutUnconfirmed' : 'settings.signOutWarning')}
+        detail={signOutDetail}
+        wait={unsent === 'checking' || unsent === 'sending'}
+        bind:asking={leaving}
         confirmLabel={t('settings.signOutConfirm')}
         run={async () => {
           await core.signOut();
