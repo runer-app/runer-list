@@ -5,7 +5,7 @@
 
 import { ClientCore, logReason, type ClientCoreOptions } from '@runer/client-core';
 import { createTauriPlatform, storedServers, tauriIpc } from '@runer/platform-tauri';
-import { App, startAppearance, t, type Shell } from '@runer/ui';
+import { App, logFailures, startAppearance, t, type Shell } from '@runer/ui';
 import '@runer/ui/theme.css';
 import { mount } from 'svelte';
 import { setUpChrome, windowControls } from './chrome.js';
@@ -22,6 +22,8 @@ function log(m: string): void {
   if (debug) console.warn(m);
   void tauriIpc.invoke('debug_log_append', { line: `web: ${m}` }).catch(() => undefined);
 }
+
+logFailures(log);
 
 const clearLog = () => tauriIpc.invoke<void>('debug_log_clear');
 

@@ -136,6 +136,8 @@ export class Sync {
   private readonly opts: Required<SyncOptions>;
   private readonly replicas = new Map<ListId, Replica>();
   private readonly state = new Writable<ConnectionState>('offline');
+  /** A new device that hasn't fetched the account's lists yet, so "no lists" isn't known. Set before `start`. */
+  readonly fetching = new Writable(false);
   private readonly listeners = new Set<(list: ListId | null) => void>();
   private socket: Socket | null = null;
   /** Sent and not yet acknowledged, by `cid`. Snapshots carry what they cover. */
@@ -157,6 +159,8 @@ export class Sync {
   private queue: Promise<void> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private reconcileQueued = false;
+  /** A reconcile has brought in every list the server has for us. */
+  private listsKnown = false;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -628,9 +632,16 @@ export class Sync {
     this.saveLeft();
     this.subscribe([...back, ...fresh]); // one frame: the server limits them
     for (const r of back) for (const item of await this.store.outbox(r.list)) this.send(item);
+    if ([...listed].every((list) => this.replicas.has(list))) this.listsKnown = true;
+    this.fetchedAll();
     await this.rotateDue(states);
     // Membership may have changed without the set of lists changing.
     this.changed(null);
+  }
+
+  /** Ends `fetching` once every list the server has for us is here, with its content. */
+  private fetchedAll(): void {
+    if (this.listsKnown && this.socket !== null && ![...this.replicas.values()].some((r) => r.catchingUp)) this.fetching.set(false);
   }
 
   /** Our list isn't on the server: whether another device of ours deleted it. If not, it is kept, and the user asked. */
@@ -1131,6 +1142,7 @@ export class Sync {
     this.maybeSnapshot(r);
     // Also when it brought nothing: the list is known to be up to date from here (`hasContent`).
     this.changed(r.list);
+    this.fetchedAll();
   }
 
   /** A live update. One with an older epoch than ours is applied, with a warning (E2EE §4.4, §7). */
@@ -1186,9 +1198,7 @@ export class Sync {
   /** What was opened with the log up to date: logs what is rejected for good, and warns of heads the server doesn't show us. */
   private report(list: ListId, opened: OpenedContent[]): void {
     for (const o of opened) if ('rejected' in o) this.opts.log(`sync: rejected content in ${list}: ${o.rejected}`);
-    // Once per list: every later update from that member cites the same history.
-    const warned = this.account.warnings.value.some((w) => w.kind === 'log-fork' && w.list === list);
-    if (!warned && opened.some((o) => 'body' in o && !o.headKnown)) this.account.warn([{ kind: 'log-fork', list }]);
+    if (opened.some((o) => 'body' in o && !o.headKnown)) this.account.warn([{ kind: 'log-fork', list }]);
   }
 
   /** Brings the list's log up to date; whether that worked. */

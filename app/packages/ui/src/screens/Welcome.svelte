@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { updateNeeded } from '@runer/client-core';
-  import { t } from '../messages.js';
+  import { errorMessage, t } from '../messages.js';
   import Button from '../components/Button.svelte';
   import Centered from '../components/Centered.svelte';
   import Icon from '../components/Icon.svelte';
@@ -9,11 +8,14 @@
   let {
     defaultServer,
     version,
+    invited = false,
     signUp,
     signIn,
   }: {
     defaultServer: string;
     version?: string | undefined;
+    /** An invite link is waiting for an account. */
+    invited?: boolean;
     signUp: (server: string, name: string) => Promise<void>;
     signIn: (server: string) => void;
   } = $props();
@@ -40,8 +42,7 @@
     try {
       await signUp(chosen, name);
     } catch (e) {
-      const update = updateNeeded(e);
-      problem = update !== null ? t(`updateNeeded.${update}.lead`) : e instanceof TypeError || (e instanceof Error && /network|offline|connect/i.test(e.message)) ? t('error.network') : e instanceof Error ? e.message : String(e);
+      problem = errorMessage(e);
       busy = false;
     }
   }
@@ -69,6 +70,7 @@
   <Logo size={22} />
   <h1 class="big">{t('welcome.title')}</h1>
   <p>{t('welcome.lead')}</p>
+  {#if invited}<p role="status">{t('welcome.invited')}</p>{/if}
 
   <div class="buttons">
     <Button large onclick={() => valid && (naming = true)} disabled={busy || !valid}>{t('welcome.create')}</Button>

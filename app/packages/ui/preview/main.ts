@@ -198,6 +198,7 @@ const core = {
   myTasks: mine,
   date: new Writable(localDateString(new Date())),
   connection: new Writable(params.has('offline') ? 'offline' : 'online'),
+  fetching: new Writable(false),
   warnings: new Writable([]),
   // `?member=<name>` names Anna, for the layout test; she has just joined.
   notices: new Writable(params.has('member') ? [{ kind: 'joined', list: 'trip', member: anna.signPub }] : []),

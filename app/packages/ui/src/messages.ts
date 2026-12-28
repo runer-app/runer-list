@@ -3,7 +3,7 @@
  * other languages can follow). `{name}` placeholders are filled by `t`.
  */
 
-import { ApiError, type ListSnapshot } from '@runer/client-core';
+import { ApiError, loginRefused, logReason, updateNeeded, type ListSnapshot } from '@runer/client-core';
 import { PRODUCT_NAME } from './product.js';
 
 const en = {
@@ -20,6 +20,9 @@ const en = {
   'error.keychain':
     'The system keychain isn’t available, so {product} can’t keep your keys safe. On Linux, start a Secret Service keyring (for example GNOME Keyring or KeePassXC) and open {product} again.',
   'error.network': 'Couldn’t reach the server. Check the address and your connection.',
+  'error.unknownKey':
+    'This server doesn’t know that key. Check the words, and that you’re on the right server. A deleted account can’t be signed in to.',
+  'error.failed': 'That didn’t work. Check your connection and try again.',
   'error.retry': 'Try again',
 
   'signedOut.title': 'You’re signed out',
@@ -39,6 +42,8 @@ const en = {
   'welcome.nameTitle': 'About you',
   'welcome.nameLead': 'Your name is only shown to the people you share lists with. You can leave it empty, and change it later in Settings.',
   'welcome.name': 'Your name (optional)',
+
+  'welcome.invited': 'You have an invite. Create an account or sign in to open it.',
 
   'create.working': 'Creating your account…',
   'create.wordsTitle': 'Your account key',
@@ -147,6 +152,7 @@ const en = {
   'list.lost': 'Read-only on this device: the server no longer has this list. Open it again to keep or delete it.',
   'list.unsynced': 'Some changes here couldn’t be synced. They are only on this device.',
   'text.limit': 'Text can be up to {n} characters.',
+  'lists.fetching': 'Fetching your lists…',
   'lists.empty': 'No lists yet. Name one above.',
   'lists.shared': 'Shared',
   'lists.onlyMe': 'Only me',
@@ -315,16 +321,20 @@ const en = {
   'warning.lead': 'Something the server sent doesn’t add up. Your lists are still encrypted; these tell you what to check.',
   'warning.none': 'No warnings.',
   'warning.unknownList': 'a list',
+  'warning.check':
+    'Until you’ve checked, add nothing private to this list. Call or meet the others, open Share, and check that you all see the same people with the same safety codes. If not, stop using the list.',
+  'warning.checkAlone':
+    'Until you’ve checked, add nothing private to this list. Ask whoever runs the server if it was restored from a backup. For Runer’s own server, write to support@runer.app.',
   'warning.log-fork': 'Two versions of a list’s members',
-  'warning.log-fork.body': 'The server showed this device a different history of who is in {list} than before, or than another member has. Nothing from the other history was accepted. Compare safety codes with the other members.',
+  'warning.log-fork.body': 'The server showed this device a different history of who is in {list} than before, or than another member has. Nothing from the other history was accepted.',
   'warning.log-rollback': 'A list’s members went back in time',
   'warning.log-rollback.body': 'The server showed an older history of who is in {list} than this device has seen. It may be hiding a change.',
   'warning.withheld-removal': 'A removal may be hidden',
-  'warning.withheld-removal.body': 'A change to {list} arrived under an old key. The server may be hiding that someone was removed.',
+  'warning.withheld-removal.body': 'A change to {list} arrived under an old key. This can happen when people edit at the same time, but the server may also be hiding that someone was removed.',
   'warning.bundle-rollback': 'Your account went back in time',
-  'warning.bundle-rollback.body': 'The server sent an older version of your account than this device has seen. If you didn’t restore anything, the server may be misbehaving.',
+  'warning.bundle-rollback.body': 'The server sent an older version of your account than this device has seen. This can happen if the server was restored from a backup. Ask whoever runs it. For Runer’s own server, write to support@runer.app.',
   'warning.invite-already-used': 'An invite was already used',
-  'warning.invite-already-used.body': 'Someone used the invite before you. Ask the owner, who can see who joined.',
+  'warning.invite-already-used.body': 'Someone used the invite before you. Ask the owner to check who joined, and to remove anyone they don’t know.',
 
   'settings.name': 'Name',
   'settings.nameLead': 'Only shown to the people you share lists with. Leave it empty to share lists without a name.',
@@ -438,6 +448,24 @@ export function limitMessage(e: unknown): string | null {
   if (e.code === 'list_limit') return e.limit === 1 ? t('lists.limitOne') : t('lists.limit', { n: e.limit });
   if (e.code === 'member_limit') return e.limit === 1 ? t('share.limitOne') : t('share.limit', { n: e.limit });
   return null;
+}
+
+let logFailure: (line: string) => void = () => undefined;
+
+/** Where `errorMessage` reports what failed: the device's log. */
+export function logFailures(log: (line: string) => void): void {
+  logFailure = log;
+}
+
+/** What to tell the user about any failure. Never the error's own text, which is for developers; its code goes to the log. */
+export function errorMessage(e: unknown): string {
+  logFailure(`ui: failed: ${logReason(e)}`);
+  const update = updateNeeded(e);
+  if (update !== null) return t(`updateNeeded.${update}.lead`);
+  if (loginRefused(e)) return t('error.unknownKey');
+  // The Rust side gives a code; `Account` throws a plain error for an answer that isn't the server's.
+  const network = (e as { code?: unknown } | null)?.code === 'network' || (e instanceof Error && e.message.startsWith('network:'));
+  return limitMessage(e) ?? t(network ? 'error.network' : 'error.failed');
 }
 
 /** Why a list can't be edited here, for the line above it; `undefined` when it can. */

@@ -500,9 +500,13 @@ export class Account {
     });
   }
 
-  /** Adds to `warnings`. */
+  /** Adds to `warnings`, once per kind and list: a server that keeps misbehaving is found again at every check. */
   warn(warnings: VaultWarning[]): void {
-    if (warnings.length > 0) this.warnings.set([...this.warnings.value, ...warnings]);
+    const list = (w: VaultWarning) => ('list' in w ? w.list : undefined);
+    for (const w of warnings) {
+      if (this.warnings.value.some((have) => have.kind === w.kind && list(have) === list(w))) continue;
+      this.warnings.set([...this.warnings.value, w]);
+    }
   }
 
   /** Adds to `notices`: what others did in our lists' logs since this device last looked. */

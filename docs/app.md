@@ -140,6 +140,7 @@ class ClientCore {
   search(query: string): Promise<SearchHit[]>;
 
   connection: Readable<ConnectionState>;
+  fetching: Readable<boolean>;                    // a new device whose lists aren't all here yet
   warnings: Readable<SecurityWarning[]>;
   stop(): Promise<void>;
 }
@@ -152,7 +153,7 @@ class ClientCore {
 
 ### 3.3 Security warnings
 
-Each is a typed `SecurityWarning`, shown as a banner on every screen with a detail screen, until the vault clears it. There is no dismiss.
+Each is a typed `SecurityWarning`, shown as a banner on every screen with a detail screen, for as long as the app runs, once per kind and list. There is no dismiss. Each says what the reader can do; a list's says to compare both the people and their safety codes, since matching codes alone don't show who is in the list. With nobody else in the list, a warning about its history says to ask whoever runs the server instead.
 
 | Warning | Source |
 |---|---|
@@ -388,9 +389,9 @@ A home screen widget, small and medium (no lock screen), shows Today: the overdu
 
 | Screen | Requirements |
 |---|---|
-| Welcome | Create account / Sign in; a self-hosted URL behind a small link |
+| Welcome | Create account / Sign in; a self-hosted URL behind a small link; says so when an invite link is waiting |
 | Create account | Show the 12-word account key once; the user confirms they have saved it. Creates the Inbox |
-| Sign in | The account key with BIP-39 autocomplete; checksum checked before any request |
+| Sign in | The account key, typed as 12 words; word list and checksum checked before any request |
 | Today | Start screen: capture field (to Inbox) and My tasks across lists |
 | Inbox, List | The page of tasks and text; members line; offline indicator; never blocks on the network |
 | Task detail | Done, title, description, date (with optional time), repeat (none, daily, weekly with its weekdays, monthly with its day, yearly; every n of them; stop), assignee (this list's members), list. A done task has no repeat row |

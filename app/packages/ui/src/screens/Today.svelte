@@ -21,7 +21,7 @@
    */
   let { core, open, selected }: { core: ClientCore; open: (list: ListId, id: string) => void; selected?: string | undefined } = $props();
 
-  const stores = $derived({ today: fromStore(core.today), mine: fromStore(core.myTasks) });
+  const stores = $derived({ today: fromStore(core.today), mine: fromStore(core.myTasks), fetching: fromStore(core.fetching) });
   const tasks = $derived(stores.today.current);
   const mine = $derived(stores.mine.current);
   const date = $derived(new Intl.DateTimeFormat('en', { weekday: 'long', day: 'numeric', month: 'long' }).format(asDate(today())));
@@ -124,7 +124,9 @@
   {@render rows('overdue', true)}
   {@render heading(t('nav.today'), sections.today.length)}
 {/if}
-{#if tasks.length === 0}
+{#if tasks.length === 0 && stores.fetching.current}
+  <div class="empty"><p>{t('lists.fetching')}</p></div>
+{:else if tasks.length === 0}
   <div class="empty">
     <p class="clear">{t('today.clear')}</p>
     <p>{t('today.empty')}<span class="keys-only">{t('today.emptyKey')}</span>.</p>

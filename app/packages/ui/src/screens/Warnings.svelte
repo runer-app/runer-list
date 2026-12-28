@@ -16,14 +16,20 @@
     return l.inbox ? t('nav.inbox') : l.name || t('list.untitled');
   }
 
+  /** What to do about a list's history: compare with the others, or with nobody else in it, ask about the server. */
+  function check(id: string): string {
+    const l = stores.lists.current.find((x) => x.id === id);
+    return t(l !== undefined && !l.shared ? 'warning.checkAlone' : 'warning.check');
+  }
+
   function describe(w: SecurityWarning): { title: string; body: string } {
     switch (w.kind) {
       case 'log-fork':
-        return { title: t('warning.log-fork'), body: t('warning.log-fork.body', { list: listName(w.list) }) };
+        return { title: t('warning.log-fork'), body: `${t('warning.log-fork.body', { list: listName(w.list) })} ${check(w.list)}` };
       case 'log-rollback':
-        return { title: t('warning.log-rollback'), body: t('warning.log-rollback.body', { list: listName(w.list) }) };
+        return { title: t('warning.log-rollback'), body: `${t('warning.log-rollback.body', { list: listName(w.list) })} ${check(w.list)}` };
       case 'withheld-removal':
-        return { title: t('warning.withheld-removal'), body: t('warning.withheld-removal.body', { list: listName(w.list) }) };
+        return { title: t('warning.withheld-removal'), body: `${t('warning.withheld-removal.body', { list: listName(w.list) })} ${t('warning.check')}` };
       case 'bundle-rollback':
         return { title: t('warning.bundle-rollback'), body: t('warning.bundle-rollback.body') };
       case 'invite-already-used':

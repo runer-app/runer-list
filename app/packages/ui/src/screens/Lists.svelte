@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ClientCore, ListId, ListSummary } from '@runer/client-core';
   import { fromStore } from 'svelte/store';
-  import { t } from '../messages.js';
+  import { limitMessage, t } from '../messages.js';
   import { membersSummary } from '../people.js';
   import Capture from '../components/Capture.svelte';
   import Icon from '../components/Icon.svelte';
@@ -11,24 +11,25 @@
   let { core, open, join }: { core: ClientCore; open: (id: ListId) => void; join: (text: string) => 'opened' | 'ignored' | 'name' } = $props();
 
   const store = $derived(fromStore(core.lists));
+  const fetching = $derived(fromStore(core.fetching));
   const lists = $derived(store.current.filter((l) => !l.inbox));
   const shared = $derived(lists.filter((l) => l.shared));
   const mine = $derived(lists.filter((l) => !l.shared));
   let error = $state('');
 
-  /** `false` keeps the text in the field: a link that isn't an invite does nothing. */
+  /** `false` keeps the text in the field: a link that isn't an invite is only told so. */
   function add(name: string): boolean {
     const pasted = join(name);
+    error = pasted === 'ignored' ? t('join.error.bad-link') : '';
     if (pasted === 'name') void create(name);
     return pasted !== 'ignored';
   }
 
   async function create(name: string) {
-    error = '';
     try {
       open(await core.createList(name));
-    } catch {
-      error = t('lists.createFailed');
+    } catch (e) {
+      error = limitMessage(e) ?? t('lists.createFailed');
     }
   }
 
@@ -63,7 +64,7 @@
 {#if error !== ''}<p class="error" role="alert">{error}</p>{/if}
 
 {#if lists.length === 0}
-  <p class="empty">{t('lists.empty')}</p>
+  <p class="empty">{t(fetching.current ? 'lists.fetching' : 'lists.empty')}</p>
 {/if}
 {#if shared.length > 0}{@render section(t('lists.shared'), shared)}{/if}
 {#if mine.length > 0}{@render section(t('lists.onlyMe'), mine)}{/if}

@@ -214,7 +214,7 @@ export class ClientCore {
     const account = await Account.signIn(platform, server, words.join(' '));
     if (account === null) return null;
     opts.sync?.log?.('app: signed in');
-    return ClientCore.start(account, opts);
+    return ClientCore.start(account, opts, true);
   }
 
   /** Startup: the accounts kept on this device, rendered from the cache and syncing. Empty means Welcome. */
@@ -232,8 +232,9 @@ export class ClientCore {
     return cores;
   }
 
-  private static async start(account: Account, opts: ClientCoreOptions): Promise<ClientCore> {
+  private static async start(account: Account, opts: ClientCoreOptions, newDevice = false): Promise<ClientCore> {
     const core = new ClientCore(account, new Sync(account, opts.sync), opts);
+    core.sync.fetching.set(newDevice);
     await core.begin();
     return core;
   }
@@ -708,6 +709,11 @@ export class ClientCore {
 
   get connection(): Readable<ConnectionState> {
     return this.sync.connection;
+  }
+
+  /** Just signed in, and the account's lists aren't all here yet: an empty page may only be waiting for them. */
+  get fetching(): Readable<boolean> {
+    return this.sync.fetching;
   }
 
   get warnings(): Readable<SecurityWarning[]> {

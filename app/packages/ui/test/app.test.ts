@@ -1,10 +1,14 @@
-import { ClientCore, type ClientCoreOptions, type Platform, type Transport } from '@runer/client-core';
+import { get } from 'svelte/store';
+import { ApiError, ClientCore, Writable, type ClientCoreOptions, type Platform, type SecurityWarning, type Transport } from '@runer/client-core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MemoryServer } from '../../client-core/test/platform-node/memory-server.js';
 import { createMemoryPlatform } from '../../client-core/test/platform-node/memory.js';
 import { NodeVault } from '../../client-core/test/platform-node/vault.js';
 import App from '../src/App.svelte';
+import { errorMessage, logFailures } from '../src/messages.js';
+import Main from '../src/screens/Main.svelte';
+import Warnings from '../src/screens/Warnings.svelte';
 import type { Shell } from '../src/shell.js';
 
 // The thin slice through the real components and ClientCore, on the
@@ -34,7 +38,125 @@ function shellOn(platform: Platform): Shell {
   };
 }
 
+/** What the Rust side rejects with when the network fails. */
+const unreachable = () => Object.assign(new Error('error sending request for url (https://runer.test/v1)'), { code: 'network' });
+
 const offline: Transport = { request: () => Promise.reject(new Error('offline')), openSocket: () => Promise.reject(new Error('offline')) };
+
+describe('failures in plain words', () => {
+  test('each error gets a sentence, never its own text, and its code goes to the log', () => {
+    const log: string[] = [];
+    logFailures((line) => log.push(line));
+    const network = 'Couldn’t reach the server. Check the address and your connection.';
+    const failed = 'That didn’t work. Check your connection and try again.';
+    expect(errorMessage(unreachable())).toBe(network);
+    expect(errorMessage(new Error('network: HTTP 502 from something in front of the server'))).toBe(network);
+    expect(errorMessage(new ApiError(401, 'invalid_credentials', 'HTTP 401'))).toMatch(/^This server doesn’t know that key/);
+    expect(errorMessage(new ApiError(403, 'list_limit', 'list_limit', 1))).toBe('You can have one list of your own.');
+    expect(errorMessage(new ApiError(426, 'client_too_old', 'HTTP 426'))).toMatch(/too old for its server/);
+    expect(errorMessage(new ApiError(500, 'unknown', 'HTTP 500'))).toBe(failed);
+    expect(errorMessage('boom')).toBe(failed);
+    expect(errorMessage(undefined)).toBe(failed);
+    expect(log[0]).toBe('ui: failed: network');
+    logFailures(() => undefined);
+  });
+
+  test('sign-in with a key the server doesn’t know, and with no network; create account with no network', async () => {
+    const elsewhere = createMemoryPlatform({ transport: new MemoryServer().transport() });
+    const { core, accountKeyWords } = await ClientCore.signUp(elsewhere, SERVER, '', OPTS);
+    cores.push(core);
+    const signIn = async () => {
+      await fireEvent.click(await screen.findByRole('button', { name: 'Sign in with my account key' }));
+      await fireEvent.input(screen.getByRole('textbox', { name: 'Account key' }), { target: { value: accountKeyWords.join(' ') } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      return (await screen.findByRole('alert')).textContent;
+    };
+    render(App, { shell: shellOn(createMemoryPlatform({ transport: new MemoryServer().transport() })) });
+    expect(await signIn()).toMatch(/^This server doesn’t know that key/);
+    cleanup();
+
+    const down: Transport = { request: () => Promise.reject(unreachable()), openSocket: () => Promise.reject(unreachable()) };
+    render(App, { shell: shellOn(createMemoryPlatform({ transport: down })) });
+    expect(await signIn()).toMatch(/^Couldn’t reach the server/);
+    await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Create account' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Create account' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Couldn’t reach the server/);
+  });
+});
+
+describe('a new device', () => {
+  test('says it is fetching until the lists are here, not that there are none', async () => {
+    const server = new MemoryServer();
+    const { core, accountKeyWords } = await ClientCore.signUp(createMemoryPlatform({ transport: server.transport() }), SERVER, '', OPTS);
+    cores.push(core);
+    await core.createList('Recipes');
+
+    // The list of lists hangs until `answer`.
+    const real = server.transport();
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    const slow: Transport = {
+      request: async (method, path, body) => {
+        if (path === '/v1/groups') await held;
+        return real.request(method, path, body);
+      },
+      openSocket: (path) => real.openSocket(path),
+    };
+    const device = (await ClientCore.signIn(createMemoryPlatform({ transport: slow }), SERVER, accountKeyWords, OPTS))!;
+    cores.push(device);
+    render(Main, { core: device, signedOut: vi.fn() });
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText('Fetching your lists…')).toBeTruthy(); // Today
+    await fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Lists' }));
+    expect(main.getByText('Fetching your lists…')).toBeTruthy();
+    expect(main.queryByText(/No lists yet/)).toBeNull();
+
+    answer();
+    expect(await main.findByRole('button', { name: /Recipes/ })).toBeTruthy();
+    await waitFor(() => expect(main.queryByText('Fetching your lists…')).toBeNull());
+    await fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Today' }));
+    await waitFor(() => expect(main.getByText('A clear day')).toBeTruthy());
+  });
+
+  test('an account with no lists says so once that is known', async () => {
+    const server = new MemoryServer();
+    const { core, accountKeyWords } = await ClientCore.signUp(createMemoryPlatform({ transport: server.transport() }), SERVER, '', OPTS);
+    cores.push(core);
+    const device = (await ClientCore.signIn(createMemoryPlatform({ transport: server.transport() }), SERVER, accountKeyWords, OPTS))!;
+    cores.push(device);
+    render(Main, { core: device, signedOut: vi.fn() });
+    await fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Lists' }));
+    expect(await screen.findByText(/No lists yet/)).toBeTruthy();
+  });
+});
+
+describe('security warnings', () => {
+  test('each ends with something to do; a list’s says to compare the people too, not only the codes', async () => {
+    const { core } = await ClientCore.signUp(createMemoryPlatform({ transport: new MemoryServer().transport() }), SERVER, '', OPTS);
+    cores.push(core);
+    const warnings: SecurityWarning[] = [
+      ...(['log-fork', 'log-rollback', 'withheld-removal'] as const).map((kind) => ({ kind, list: core.inbox })),
+      { kind: 'bundle-rollback' },
+      { kind: 'invite-already-used' },
+    ];
+    const lists = (shared: boolean) => new Writable(get(core.lists).map((l) => ({ ...l, shared })));
+    const shown = (shared: boolean) => ({ warnings: new Writable(warnings), lists: lists(shared) }) as unknown as ClientCore;
+    const { rerender } = render(Warnings, { core: shown(true), back: () => {} });
+    const texts = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(texts).toHaveLength(5);
+    for (const text of texts.slice(0, 3)) expect(text).toMatch(/the same people with the same safety codes\. If not, stop using the list\.\s*$/);
+    expect(texts[2]).toMatch(/This can happen when people edit at the same time/);
+    expect(texts[3]).toMatch(/Ask whoever runs it/);
+    expect(texts[4]).toMatch(/Ask the owner to check who joined/);
+
+    // Alone in the list, there is nobody to compare with.
+    await rerender({ core: shown(false) });
+    const alone = screen.getAllByRole('listitem').map((li) => li.textContent);
+    for (const text of alone.slice(0, 2)) expect(text).toMatch(/Ask whoever runs the server if it was restored from a backup\./);
+    for (const text of alone.slice(0, 2)) expect(text).not.toMatch(/safety codes/);
+  });
+});
 
 describe('the app', () => {
   test('its own title bar: minimize, maximize then restore, and close, on every screen', async () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ClientCore, ListSummary } from '@runer/client-core';
-  import { limitMessage, t } from '../messages.js';
+  import { errorMessage, t } from '../messages.js';
   import Button from './Button.svelte';
   import Dialog from './Dialog.svelte';
 
@@ -16,7 +16,7 @@
     try {
       await answer();
     } catch (e) {
-      error = limitMessage(e) ?? (e instanceof Error ? e.message : String(e));
+      error = errorMessage(e);
     } finally {
       busy = false;
     }

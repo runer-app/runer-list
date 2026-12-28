@@ -2,7 +2,7 @@
   import Avatar from './Avatar.svelte';
   import Button from './Button.svelte';
   import Dialog from './Dialog.svelte';
-  import { t } from '../messages.js';
+  import { errorMessage, t } from '../messages.js';
 
   /**
    * A destructive action behind a second step: the button opens a small
@@ -65,7 +65,7 @@
       busy = false;
       close();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorMessage(e);
     } finally {
       busy = false;
     }

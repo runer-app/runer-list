@@ -248,6 +248,21 @@ describe('sync engine', () => {
     await until('the warning', () => [a, b].some((x) => x.account.warnings.value.some((w) => w.kind === 'withheld-removal')));
   });
 
+  test('the same warning for the same list is added once; another list or kind still is', async () => {
+    fresh();
+    const { sync } = await signedUp();
+    const { account } = sync;
+    const [one, two] = [await sync.createList('One'), await sync.createList('Two')];
+    account.warn([{ kind: 'log-rollback', list: one }, { kind: 'log-rollback', list: one }, { kind: 'bundle-rollback' }]);
+    account.warn([{ kind: 'log-rollback', list: one }, { kind: 'bundle-rollback' }, { kind: 'log-rollback', list: two }, { kind: 'log-fork', list: one }]);
+    expect(account.warnings.value).toEqual([
+      { kind: 'log-rollback', list: one },
+      { kind: 'bundle-rollback' },
+      { kind: 'log-rollback', list: two },
+      { kind: 'log-fork', list: one },
+    ]);
+  });
+
   test('an update citing a log head the server never shows us is applied, with a log-fork warning', async () => {
     fresh();
     const [a, b] = await twoDevices();

@@ -130,7 +130,7 @@
     selected = { list, id };
   }
 
-  /** An invite link pasted where a list is named opens Join. Any other link (half an invite, say) does nothing; anything else is a name. */
+  /** An invite link pasted where a list is named opens Join. Any other link (half an invite, say) is `ignored`; anything else is a name. */
   function join(text: string): 'opened' | 'ignored' | 'name' {
     if (parseInviteLink(text) === null) return /^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim()) ? 'ignored' : 'name';
     go({ name: 'join', link: text.trim() });
@@ -148,7 +148,7 @@
     if (name === '') return void (naming = false);
     createError = '';
     const pasted = join(name);
-    if (pasted === 'ignored') return;
+    if (pasted === 'ignored') return void (createError = t('join.error.bad-link'));
     if (pasted === 'opened') return void ((newName = ''), (naming = false));
     try {
       openList(await core.createList(name));

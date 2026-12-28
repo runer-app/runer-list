@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ClientCore } from '@runer/client-core';
+  import { parseInviteLink, type ClientCore } from '@runer/client-core';
   import { onMount } from 'svelte';
   import { t } from './messages.js';
   import type { Shell } from './shell.js';
@@ -22,7 +22,7 @@
 
   let screen = $state<Screen>({ name: 'loading' });
   /** An invite link that arrived while signed out: Join opens after sign-in, and refuses a link for another server. */
-  let pendingLink: string | null = null;
+  let pendingLink = $state<string | null>(null);
   let updateReady = $state(false);
 
   async function start() {
@@ -64,6 +64,7 @@
   <Welcome
     defaultServer={shell.defaultServer}
     version={shell.version}
+    invited={pendingLink !== null && parseInviteLink(pendingLink) !== null}
     signUp={async (server, name) => {
       const { core, accountKeyWords } = await shell.signUp(server, name);
       screen = { name: 'account-key', core, words: accountKeyWords };

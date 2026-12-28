@@ -1143,6 +1143,7 @@ describe('sharing', () => {
       links: bobPlatform.links,
     };
     render(App, { shell });
+    expect(await screen.findByText('You have an invite. Create an account or sign in to open it.')).toBeTruthy();
     await fireEvent.click(await screen.findByRole('button', { name: 'Create account' }));
     await fireEvent.input(await screen.findByRole('textbox', { name: 'Your name (optional)' }), { target: { value: 'Robert' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
@@ -1203,7 +1204,7 @@ describe('sharing', () => {
     expect(value(bob.lists).map((l) => l.name)).toContain('Groceries');
   });
 
-  test('half an invite link does nothing: no list is made and the text stays, in the sidebar and on the Lists page', async () => {
+  test('half an invite link is told so: no list is made and the text stays, in the sidebar and on the Lists page', async () => {
     server = new MemoryServer();
     const [alice, bob] = [await person(), await person()];
     const { link } = await alice.list(await alice.createList('Groceries')).createInvite();
@@ -1214,11 +1215,13 @@ describe('sharing', () => {
     await fireEvent.click(nav().getByRole('button', { name: 'Lists' }));
     await capture('New list', half);
     expect((screen.getByRole('textbox', { name: 'New list' }) as HTMLInputElement).value).toBe(half);
+    expect(screen.getByRole('alert').textContent).toMatch(/^That isn’t an invite link/);
 
     await fireEvent.click(nav().getByRole('button', { name: 'Today' }));
     await fireEvent.click(nav().getByRole('button', { name: 'Add a list' }));
     await capture('New list', half);
     expect((screen.getByRole('textbox', { name: 'New list' }) as HTMLInputElement).value).toBe(half);
+    expect(screen.getByRole('alert').textContent).toMatch(/^That isn’t an invite link/);
 
     expect(screen.queryByRole('button', { name: 'Join the list' })).toBeNull();
     expect(value(bob.lists).length).toBe(before);
@@ -1393,6 +1396,11 @@ describe('plan limits', () => {
     await capture('New list', 'One too many');
     expect((await screen.findByRole('alert')).textContent).toBe('You can have up to 50 lists of your own.');
     expect(value(core.lists).some((l) => l.name === 'One too many')).toBe(false);
+
+    await fireEvent.click(nav().getByRole('button', { name: 'Lists' }));
+    await fireEvent.input(within(screen.getByRole('main')).getByRole('textbox', { name: 'New list' }), { target: { value: 'One too many' } });
+    await fireEvent.submit(within(screen.getByRole('main')).getByRole('textbox', { name: 'New list' }).closest('form')!);
+    expect((await within(screen.getByRole('main')).findByRole('alert')).textContent).toBe('You can have up to 50 lists of your own.');
   });
 
   test('a list made offline past the limit is announced and shown read-only', async () => {
@@ -1703,7 +1711,7 @@ describe('settings', () => {
     server.offline = true;
     server.drop();
     await fireEvent.click(dialog.getByRole('button', { name: 'Delete for good' }));
-    expect(await dialog.findByRole('alert')).toBeTruthy();
+    expect((await dialog.findByRole('alert')).textContent).toBe('That didn’t work. Check your connection and try again.');
     expect(signedOut).not.toHaveBeenCalled();
 
     server.offline = false;
