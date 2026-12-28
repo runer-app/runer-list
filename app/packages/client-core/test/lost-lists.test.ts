@@ -253,6 +253,46 @@ describe('a list the server no longer lists', () => {
     expect(a.sync.doc(list)!.lost).toBe(true);
   });
 
+  test('keep, while nothing can be saved: refused each time without a copy left behind, then exactly one', async () => {
+    const { a, b, list } = await pair();
+    await createInvite(a.sync.account, list, 'Groceries', '');
+    lose(list);
+    await until('the question', () => a.sync.doc(list)!.lost);
+    const before = [server.groups.size, a.sync.lists().length, (await a.sync.store.lists()).length];
+    const { vault } = a.sync.account.platform;
+    const seal = vault.sealContent.bind(vault);
+    vault.sealContent = () => Promise.reject(new Error('disk full'));
+    for (let i = 0; i < 3; i++) {
+      await expect(a.sync.keep(list)).rejects.toThrow('could not be saved');
+      expect(a.sync.doc(list)!.lost).toBe(true);
+      expect(titles(a.sync, list)).toEqual(['milk']);
+      expect([server.groups.size, a.sync.lists().length, (await a.sync.store.lists()).length]).toEqual(before);
+    }
+
+    vault.sealContent = seal;
+    const copy = await a.sync.keep(list);
+    expect(a.sync.lists()).toHaveLength(before[1]!);
+    expect(a.sync.lists()).not.toContain(list);
+    expect(server.groups.size).toBe(before[0]! + 1);
+    await until('the copy on the other device', () => titles(b.sync, copy).length === 1);
+  });
+
+  test('keep, when a list never shared can’t be saved: refused, and it still waits', async () => {
+    const { a, b, list } = await pair();
+    await b.sync.stop();
+    lose(list);
+    await until('the question', () => a.sync.doc(list)!.lost);
+    const { vault } = a.sync.account.platform;
+    const seal = vault.sealContent.bind(vault);
+    vault.sealContent = () => Promise.reject(new Error('disk full'));
+    await expect(a.sync.keep(list)).rejects.toThrow('disk full');
+    expect(a.sync.doc(list)!.lost).toBe(true);
+    vault.sealContent = seal;
+    expect(await a.sync.keep(list)).toBe(list);
+    expect(a.sync.doc(list)!.lost).toBe(false);
+    await until('it on the server', () => server.groups.has(list));
+  });
+
   test('delete: gone from this device only', async () => {
     const { a, b, list } = await pair();
     lose(list);

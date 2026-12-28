@@ -334,25 +334,37 @@ export class Sync {
    * Creates a list with this name; it is usable at once, also offline, and syncs like any other once the server has it.
    * Rejects with the `ApiError` when the server refuses it for the account's list limit (`list_limit`); the list is
    * gone then. One made offline that meets the limit later stays on this device until there is room.
+   * Also rejects, and leaves nothing behind, when this device can't store it. With `content` it is a copy, which has its
+   * name in there, and is saved before the server hears of it.
    */
-  async createList(name: string): Promise<ListId> {
+  async createList(name: string, content?: Uint8Array): Promise<ListId> {
     const { state, genesis } = await newList(this.account);
     const { id } = state;
-    let refused: ApiError | undefined;
+    let failed: unknown;
     await this.run(async () => {
-      await this.store.create(id, genesis);
-      this.unannounced.set(id, genesis);
-      const r = await this.addReplica(id);
-      r.doc.setName(name);
+      try {
+        await this.store.create(id, genesis);
+        this.unannounced.set(id, genesis);
+        const r = await this.addReplica(id);
+        if (content === undefined) r.doc.setName(name);
+        else {
+          Y.applyUpdate(r.doc.doc, content);
+          await this.save(r);
+          if (r.local.length > 0) throw new Error('the copy could not be saved');
+        }
+      } catch (e) {
+        failed = e;
+        return this.forget(id);
+      }
       // Known to be offline: don't wait on a request that can't get through; the next connect announces it.
       if (this.state.value === 'offline') return;
       const e = (await this.announce()).get(id);
       if (e instanceof ApiError && e.code === 'list_limit') {
-        refused = e;
+        failed = e;
         await this.forget(id);
       }
     });
-    if (refused !== undefined) throw refused;
+    if (failed !== undefined) throw failed;
     return id;
   }
 
@@ -476,9 +488,12 @@ export class Sync {
     return next;
   }
 
-  /** Seals and stores the list's local edits, after the saves before it. Never waits for `run`, which may be waiting for the network. */
+  /**
+   * Seals and stores the list's local edits, after the saves before it. Never waits for `run`, which may be waiting for
+   * the network. A failure is logged and doesn't stop the saves after it.
+   */
   private save(r: Replica): Promise<void> {
-    const next = this.saving.then(() => this.seal(r));
+    const next = this.saving.then(() => this.seal(r)).catch((e: unknown) => this.opts.log(`sync: ${logReason(e)}`));
     this.saving = next;
     return next;
   }
@@ -908,32 +923,34 @@ export class Sync {
    * "Keep", for a list that is `ListDoc.lost`. One that was never shared
    * goes back to the server as it is, under its own id, so two devices
    * can't make two of it; the server wouldn't take a longer log again, so
-   * any other becomes a new private list. Returns the id it has now.
+   * any other becomes a new private list. Returns the id it has now. Rejects when that can't be saved here: the list
+   * then still waits for an answer.
    */
   async keep(list: ListId): Promise<ListId> {
     const old = this.replicas.get(list);
     if (old === undefined || !old.lost) return list;
     const genesis = await this.account.platform.vault.loneGenesis(this.account.handle, list);
     if (genesis === null) {
-      const id = await this.createList(''); // the name is text in the document, and comes with it
-      const copy = this.replicas.get(id)!;
-      Y.applyUpdate(copy.doc.doc, Y.encodeStateAsUpdate(old.doc.doc));
-      await this.run(async () => {
-        await this.save(copy);
-        if (copy.local.length > 0) throw new Error('the copy could not be saved');
-        await this.forget(list);
-      });
+      const id = await this.createList('', Y.encodeStateAsUpdate(old.doc.doc));
+      await this.run(() => this.forget(list));
       return id;
     }
+    let failed: unknown;
     await this.run(async () => {
       if (!old.lost) return; // another device was first
       const wire = { entry: toBase64url(genesis.raw), sig: toBase64url(genesis.sig) };
-      await this.startOver(old, wire);
+      try {
+        await this.startOver(old, wire);
+      } catch (e) {
+        failed = e;
+        return;
+      }
       this.unannounced.set(list, wire);
       old.lost = false;
       old.doc.setLost(false);
       await this.announce();
     });
+    if (failed !== undefined) throw failed;
     return list;
   }
 

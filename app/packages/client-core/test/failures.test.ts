@@ -168,6 +168,26 @@ describe('writes the server fails on', () => {
   });
 });
 
+test('an unexpected error in one save: later edits in that list and another are saved and sent, and `stop` works', async () => {
+  const [a, b] = await twoDevices();
+  const [broken, healthy] = await twoLists(a, b);
+  const inner = a as unknown as { seal(r: unknown): Promise<void> };
+  const seal = inner.seal;
+  let failed = false;
+  inner.seal = async function (r) {
+    inner.seal = seal;
+    await seal.call(a, r);
+    failed = true;
+    throw new Error('unexpected');
+  };
+  a.doc(broken)!.addTask('first');
+  await until('the error', () => failed);
+  a.doc(broken)!.addTask('second');
+  a.doc(healthy)!.addTask('milk');
+  await until('all of it', () => titles(b.doc(broken)).length === 2 && titles(b.doc(healthy)).length === 1);
+  await a.stop();
+});
+
 describe('writes the server refuses for good', () => {
   for (const answer of [{ code: 'too-large', detail: 'update exceeds size limit' }, { code: 'bad-request', detail: 'malformed header' }]) {
     test(`${answer.code}: kept over a restart, shown, never sent again, and later edits go`, async () => {

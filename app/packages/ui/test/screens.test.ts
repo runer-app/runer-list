@@ -1,4 +1,4 @@
-import { addDays, ClientCore, en, localDateString, parseRule, type ClientCoreOptions, type Readable } from '@runer/client-core';
+import { addDays, ClientCore, en, localDateString, parseRule, type ClientCoreOptions, type Platform, type Readable } from '@runer/client-core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MemoryServer } from '../../client-core/test/platform-node/memory-server.js';
@@ -1096,6 +1096,26 @@ describe('read-only lists', () => {
       expect(inert(main.getByDisplayValue('Tickets'))).toBe(false);
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(value(alice.lists).filter((l) => l.name === 'Holiday')).toHaveLength(1);
+    });
+
+    test('says so when the copy can’t be saved, and the list still waits; then it works', async () => {
+      const { alice, id } = await sharedAndLost();
+      server.groups.delete(id);
+      server.drop();
+      const { vault } = (alice as unknown as { account: { platform: Platform } }).account.platform;
+      const seal = vault.sealContent.bind(vault);
+      vault.sealContent = () => Promise.reject(new Error('disk full'));
+      const keep = async () => fireEvent.click(within(await question()).getByRole('button', { name: 'Keep' }));
+      await keep();
+      expect(await within(await question()).findByRole('alert')).toBeTruthy();
+      expect(value(alice.lists).filter((l) => l.name === 'Holiday').map((l) => l.id)).toEqual([id]);
+
+      vault.sealContent = seal;
+      await keep();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const kept = value(alice.lists).filter((l) => l.name === 'Holiday');
+      expect(kept).toHaveLength(1);
+      expect(kept[0]!.id).not.toBe(id);
     });
 
     test('stays on the page that was open when it was another one', async () => {
