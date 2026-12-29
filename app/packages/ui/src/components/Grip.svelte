@@ -28,4 +28,18 @@
   .grip:hover {
     background: var(--surface-hover);
   }
+  /* A finger: the area to touch (theme.css) goes from the window's edge to the checkbox or badge, and no higher than the row, so it takes nothing from the rows beside it. */
+  @media (pointer: coarse) {
+    .grip {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .grip::before {
+      left: -8px;
+      width: 36px;
+      height: var(--grip-touch, 30px);
+      transform: translateY(-50%);
+    }
+  }
 </style>

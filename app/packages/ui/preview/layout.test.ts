@@ -492,6 +492,58 @@ test('on an iPhone: a row in Today has its title above its date and list, and a 
   await context.close();
 });
 
+test('on an iPhone: the checkbox or badge takes nothing of the drag handle, which has its row to itself and lights it up at once', async () => {
+  const { context, page } = await phone();
+  const areas = () =>
+    page.locator('.grip').evaluateAll((grips) =>
+      grips.flatMap((g) => {
+        const r = g.getBoundingClientRect();
+        const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+        const on = (px: number, py: number) => g.contains(document.elementFromPoint(px, py));
+        if (r.bottom > window.innerHeight - 120) return []; // under the tab bar
+        const reach = (dx: number, dy: number) => {
+          let n = 0;
+          while (n < 60 && on(x + dx * (n + 1), y + dy * (n + 1))) n++;
+          return n;
+        };
+        const row = g.closest('.row, li')!;
+        const control = row.querySelector('input[type=checkbox], .badge')!;
+        const c = control.getBoundingClientRect();
+        const free = [c.left + 1, c.left + c.width / 2, c.right - 1].every((px) => document.elementFromPoint(px, c.top + c.height / 2) === control);
+        return [{ row: row.className, width: reach(-1, 0) + reach(1, 0), height: reach(0, -1) + reach(0, 1), task: control.tagName === 'INPUT', free }];
+      }),
+    );
+  const check = async (where: string) => {
+    const all = await areas();
+    assert.ok(all.some((a) => a.task), `${where}: no task measured`);
+    for (const a of all) {
+      assert.ok(a.width >= 34, `${where}, ${a.row}: ${a.width} wide`);
+      assert.ok(a.height >= (a.task ? 38 : 28), `${where}, ${a.row}: ${a.height} high`);
+      assert.ok(a.free, `${where}, ${a.row}: the handle covers its checkbox or badge`);
+    }
+  };
+  /** A finger beside the dots, still in the handle's area: its row changes before it moves. */
+  const lights = async (row: string) => {
+    const grip = page.locator(`${row} .grip`).first();
+    const r = (await grip.boundingBox())!;
+    const before = await page.locator(row).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    const at = { clientX: r.x - 5, clientY: r.y + r.height / 2, button: 0, pointerType: 'touch', bubbles: true };
+    await grip.dispatchEvent('pointerdown', at);
+    const dragged = page.locator(`${row}.dragged`);
+    assert.equal(await dragged.count(), 1);
+    assert.notEqual(await dragged.evaluate((el) => getComputedStyle(el).backgroundColor), before);
+    await grip.dispatchEvent('pointerup', at);
+    assert.equal(await dragged.count(), 0);
+  };
+  await check('Today');
+  await lights('li:has(.grip)');
+  await page.locator('.lists-tab').click();
+  await openList(page, 'Weekend trip');
+  await check('a list');
+  await lights('.row.task:has(.grip)');
+  await context.close();
+});
+
 test('on an iPhone: handles show without a touch, and opening a task leaves no field in focus behind it', async () => {
   const { context, page } = await phone();
   await page.locator('.lists-tab').click();

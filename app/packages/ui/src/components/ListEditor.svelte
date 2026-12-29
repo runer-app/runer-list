@@ -1200,8 +1200,24 @@
       opacity: 1;
     }
   }
+  /* Over the checkbox's and badge's own touch area, which reaches in under the dots. */
+  @media (pointer: coarse) {
+    .gutter {
+      z-index: 1;
+    }
+    .row.task {
+      --grip-touch: 40px;
+    }
+  }
   .row.dragged {
     opacity: 0.35;
+  }
+  /* A finger covers the handle: the row lights up as soon as it is touched. */
+  @media (pointer: coarse) {
+    .row.dragged {
+      opacity: 1;
+      background: var(--accent-soft);
+    }
   }
   .row.drop::before,
   .tail.drop::before {

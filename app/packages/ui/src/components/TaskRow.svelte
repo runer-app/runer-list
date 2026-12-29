@@ -163,7 +163,12 @@
     }
   }
   @media (pointer: coarse) {
+    /* Over the checkbox's own touch area, which reaches in under the dots. */
+    .gutter {
+      z-index: 1;
+    }
     li {
+      --grip-touch: 44px;
       min-height: 44px;
     }
     button.title {
@@ -214,6 +219,13 @@
   }
   li.dragged {
     opacity: 0.35;
+  }
+  /* A finger covers the handle: the row lights up as soon as it is touched. */
+  @media (pointer: coarse) {
+    li.dragged {
+      opacity: 1;
+      background: var(--accent-soft);
+    }
   }
   li.drop::before {
     content: '';
