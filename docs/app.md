@@ -50,7 +50,7 @@ flowchart TB
 
 - **Dependency rule:** `ui` → `client-core` → `Platform`. Only the shells import a platform implementation; no `@tauri-apps/*` import outside `platform-tauri` and `apps/tauri` (lint rule).
 - **Yellow holds keys.** TypeScript never sees a key, a raw signing operation or an unverified log. It holds handles and gets back plaintext bodies and verified list state.
-- **What leaves the device** is ciphertext, signed log entries and public keys. The server also sees the IP address, timing and sizes, and which accounts share a list; what it keeps is on [runer.app/privacy.html](https://runer.app/privacy.html).
+- **What leaves the device** is ciphertext, signed log entries, public keys, and at sign-in the app version and system. The server also sees the IP address, timing and sizes, and which accounts share a list; what it keeps is on [runer.app/privacy.html](https://runer.app/privacy.html).
 
 ### 2.1 Layout (`app/`)
 
@@ -490,7 +490,7 @@ The in-memory server checks little of what the real one does; the e2e suite is w
 
 `.github/workflows/app-release.yml` builds signed-for-update installers for macOS 14 and newer (`.dmg`, signed with the certificate it is given, so the keychain keeps trusting it across updates, and notarized when an App Store Connect API key is set), Windows (`.msi`, `.exe`) and Linux (AppImage, `.deb`, `.rpm`) from an `app-v*` tag, published as a release once all of them are built.
 
-Installed copies install an update only when its signature matches the public key built into the app, so the updater key is part of the trusted base (E2EE §1): releases are built only in CI, and the app contacts only its server and the update feed (no analytics).
+Installed copies install an update only when its signature matches the public key built into the app, so the updater key is part of the trusted base (E2EE §1): releases are built only in CI, and the app contacts only its server and the update feed.
 
 ---
 

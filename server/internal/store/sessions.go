@@ -58,7 +58,8 @@ func scanSession(row pgx.Row) (Session, error) {
 	return s, nil
 }
 
-// Create starts a session from deviceID, but only while the account exists
+// Create starts a session from deviceID, with the login's userAgent (nil
+// when unknown), but only while the account exists
 // and its auth key is still authPub. The FOR SHARE lock orders this against
 // a concurrent rekey: a rekey that commits first makes this insert nothing
 // (ErrNotFound); one that commits later revokes this session.
@@ -66,7 +67,7 @@ func scanSession(row pgx.Row) (Session, error) {
 // A device the account hasn't signed in from before gets its row here. It
 // makes a notice for the other devices unless it was first seen within
 // grace of the migration that introduced devices (E2EE §3.4).
-func (s *Sessions) Create(ctx context.Context, accountID string, authPub, tokenHash, deviceID []byte, grace time.Duration) (Session, error) {
+func (s *Sessions) Create(ctx context.Context, accountID string, authPub, tokenHash, deviceID []byte, userAgent *string, grace time.Duration) (Session, error) {
 	row := s.pool.QueryRow(ctx, `WITH acct AS (
 			SELECT id FROM accounts WHERE id = $1 AND auth_pub = $4 FOR SHARE
 		), device AS (
@@ -77,10 +78,10 @@ func (s *Sessions) Create(ctx context.Context, accountID string, authPub, tokenH
 			FROM acct
 			ON CONFLICT DO NOTHING
 		)
-		INSERT INTO sessions (account_id, token_hash, expires_at, device_id)
-		SELECT id, $2, now() + $3::interval, $5 FROM acct
+		INSERT INTO sessions (account_id, token_hash, expires_at, device_id, user_agent)
+		SELECT id, $2, now() + $3::interval, $5, $7 FROM acct
 		RETURNING `+sessionColumns,
-		accountID, tokenHash, interval(SessionAbsoluteTimeout), authPub, deviceID, interval(grace))
+		accountID, tokenHash, interval(SessionAbsoluteTimeout), authPub, deviceID, interval(grace), userAgent)
 	return scanSession(row)
 }
 

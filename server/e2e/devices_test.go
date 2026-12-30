@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"runer-api/internal/server"
 	"runer-api/internal/testclient"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -139,4 +141,36 @@ func TestAccountDeletionDeletesDevices(t *testing.T) {
 
 	require.NoError(t, c.DeleteAccount(ctx))
 	require.Zero(t, deviceRows(t, c.AccountID))
+}
+
+// A login keeps the app version and system on its own session, and only
+// in the app's exact format; any other login works and keeps nothing.
+func TestLoginKeepsTheAppVersionAndSystem(t *testing.T) {
+	baseURL, _ := newTestServer(t, auth.DefaultChallengeTTL)
+	ctx := context.Background()
+	stored := func(accountID string) (out []string) {
+		rows, err := shared.pool.Query(ctx,
+			`SELECT COALESCE(user_agent, 'null') FROM sessions WHERE account_id = $1 ORDER BY created_at`, accountID)
+		require.NoError(t, err)
+		out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return out
+	}
+
+	c := newClient(t, baseURL)
+	c.Header = http.Header{"User-Agent": {"Runer/0.5.5 (windows)"}}
+	require.NoError(t, c.Signup(ctx, []byte("b")))
+	require.Equal(t, []string{"Runer/0.5.5 (windows)"}, stored(c.AccountID))
+
+	c.Header.Set("User-Agent", "Runer/0.5.6 (windows)")
+	_, err := c.GetAccount(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Runer/0.5.5 (windows)"}, stored(c.AccountID), "only a login sets it")
+
+	require.NoError(t, c.Login(ctx))
+	for _, other := range []string{"", "Mozilla/5.0 (Windows NT 10.0)"} {
+		c.Header.Set("User-Agent", other)
+		require.NoError(t, c.Login(ctx))
+	}
+	require.Equal(t, []string{"Runer/0.5.5 (windows)", "Runer/0.5.6 (windows)", "null", "null"}, stored(c.AccountID))
 }

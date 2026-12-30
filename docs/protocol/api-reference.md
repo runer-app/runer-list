@@ -21,7 +21,7 @@ An integer that goes up only when the HTTP or WebSocket API breaks, never for an
 - Below the server's minimum, every `/v1` request (the upgrade too) gets `426` `client_too_old`. The app must update; it stops and says so.
 - The server sends `Runer-Protocol: <level>` on every response, `/healthz` included. A client that speaks a higher level than the server advertises says the server needs an update and stops. A response with the API's envelope (`{ "data": … }` or `{ "error": { "code": … } }`) but without the header comes from a server from before levels, which speaks level 1. A response with neither (a proxy's error page while the server restarts, a captive portal) did not come from a runer server: the client treats it as a network failure and retries.
 - The server also sends `Runer-Version: <version>` (for example `0.8.1`, or `dev` for a build without a release version). It is informational: a client must not decide anything on it; the protocol level is the only compatibility signal.
-- The client sends only the level: no app version or platform.
+- Apart from the login (see [Auth and sessions](#auth-and-sessions)), the client sends only the level: no app version or system.
 - Level 2 made identity agreement keys X-Wing keys ([E2EE §10](./e2ee-protocol.md#10-primitives-and-libraries)). The server accepts no lower level: an app from before it can't read or make the new keys.
 
 ## Endpoints
@@ -40,6 +40,8 @@ An integer that goes up only when the HTTP or WebSocket API breaks, never for an
 | `POST` | `/v1/auth/challenge` | | `{auth_pub}` → `{nonce, pow_bits}` |
 | `POST` | `/v1/auth/login` | | `{auth_pub, nonce, sig, [device_id], [identity_sign_pub, identity_agree_pub, identity_bundle, identity_sig, pow_nonce, inbox_entry, inbox_sig]}` → `{account_id, bundle_gen, session_id, inbox_id}` |
 | `POST` | `/v1/auth/logout` | 🔒 | → `{revoked}` |
+
+**App version and system.** The app sends `User-Agent: Runer/<version> (<system>)` on the login and on no other request, for example `Runer/0.5.5 (windows)`; `<system>` is `windows`, `linux`, `macos`, `ios` or `android`. The server keeps it on the session. It is optional and informational: any other value, or none, is stored as `null`, the login works the same, and nothing may be decided on it. It is never logged or sent to any client.
 
 **Sign-up keys.** `identity_sign_pub` is an Ed25519 public key (32 bytes) and `identity_agree_pub` an X-Wing public key (1216 bytes), both base64url. A key of the wrong length, or an X-Wing key that isn't well-formed ([E2EE §4.2](./e2ee-protocol.md#42-validity-rules-identical-in-the-client-and-the-server) rule 8), is refused like a bad signature (`401`), and no account is made.
 

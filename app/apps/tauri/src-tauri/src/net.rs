@@ -1,7 +1,8 @@
 //! The `net` commands: the `Transport`. All HTTP and
 //! WebSocket traffic goes through here, which holds the session cookie (the
 //! webview never sees it) and sends the one `Origin` the server accepts on
-//! every request and the upgrade, with the protocol level the app speaks.
+//! every request and the upgrade, with the protocol level the app speaks. The
+//! login also says the app's version and system, and nothing else does.
 //!
 //! TLS is rustls with the aws-lc-rs provider, the same config for HTTP and the
 //! WebSocket (`tls_config`): it offers the hybrid post-quantum key exchange
@@ -15,7 +16,7 @@
 
 use crate::wire::{Error, Result};
 use futures_util::{SinkExt, Stream, StreamExt};
-use reqwest::header::{CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, ORIGIN, SET_COOKIE};
+use reqwest::header::{CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, ORIGIN, SET_COOKIE, USER_AGENT};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -35,6 +36,9 @@ const APP_ORIGIN: &str = "tauri://localhost";
 /// `protocol/version.json` has it; client-core's `PROTOCOL_LEVEL` is the same.
 const PROTOCOL_LEVEL: &str = "2";
 const PROTOCOL_HEADER: &str = "runer-protocol";
+
+/// The one request that carries `user_agent` (API reference: App version and system).
+const LOGIN_PATH: &str = "/v1/auth/login";
 
 /// The server pings every 30 s (sync protocol §2), so a socket quiet for this long is dead
 /// even if nothing closed it: three pings are missing.
@@ -159,6 +163,11 @@ fn endpoint(server: &str, path: &str) -> Result<Url> {
     Url::parse(&format!("{}{path}", server.trim_end_matches('/'))).map_err(|e| Error::new("bad-request", e.to_string()))
 }
 
+/// The app's version and system for a login, such as `Runer/0.5.5 (windows)`; none for any other request.
+fn user_agent(path: &str) -> Option<String> {
+    (path == LOGIN_PATH).then(|| format!("Runer/{} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS))
+}
+
 #[derive(Serialize)]
 pub struct HttpResponse {
     status: u16,
@@ -183,6 +192,9 @@ pub async fn net_request(
         net.client.request(method, url.clone()).header(ORIGIN, APP_ORIGIN).header(PROTOCOL_HEADER, PROTOCOL_LEVEL);
     if let Some(c) = net.jar.header(&url) {
         req = req.header(COOKIE, c);
+    }
+    if let Some(ua) = user_agent(&path) {
+        req = req.header(USER_AGENT, ua);
     }
     if let Some(b) = body {
         req = req.json(&b);
@@ -361,6 +373,19 @@ mod tests {
         let file: serde_json::Value =
             serde_json::from_str(include_str!("../../../../../protocol/version.json")).expect("version.json");
         assert_eq!(file["app"].to_string(), PROTOCOL_LEVEL);
+    }
+
+    #[test]
+    fn only_the_login_says_the_version_and_system() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let version = conf["version"].as_str().unwrap();
+        assert_eq!(user_agent("/v1/auth/login").unwrap(), format!("Runer/{version} ({})", std::env::consts::OS));
+        // The server keeps no other system's name.
+        assert!(["windows", "linux", "macos", "ios", "android"].contains(&std::env::consts::OS));
+        for path in ["/v1/auth/challenge", "/v1/account", "/v1/sync"] {
+            assert!(user_agent(path).is_none(), "{path}");
+        }
     }
 
     fn read<S: Stream<Item = Frame> + Unpin>(frames: S, silence: Duration, write_failed: &Notify) -> (u16, String) {

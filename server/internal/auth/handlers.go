@@ -180,7 +180,7 @@ func (h *Handler) login(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	sess, err := h.sessions.Create(ctx, acc.ID, authPub, hash, deviceID, h.deviceGrace)
+	sess, err := h.sessions.Create(ctx, acc.ID, authPub, hash, deviceID, appUserAgent(c.Request().UserAgent()), h.deviceGrace)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrInvalidCredentials // rekeyed or deleted since the lookup above
 	}
