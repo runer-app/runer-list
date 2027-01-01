@@ -24,6 +24,12 @@ describe('parseTask, English', () => {
 
   test.each(en.plain)('%s holds no date', (text) => expect(parseTask(text, at)).toBeNull());
 
+  test('a long run of punctuation does not hold the app up', () => {
+    const start = performance.now();
+    expect(parseTask(`${'!'.repeat(100_000)}x tomorrow!!`, at)?.due).toBe('2026-10-09');
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   test('says where the words were', () => {
     const text = 'Call mom on friday at 2 pm, please';
     const p = parseTask(text, at)!;

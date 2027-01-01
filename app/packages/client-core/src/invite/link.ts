@@ -21,7 +21,7 @@ const SECRET_LEN = 32;
 
 /** The link to send: `<server>/join#<base64url(s)>`, on the list's own server. */
 export function formatInviteLink(server: string, secret: Uint8Array): string {
-  return `${server.replace(/\/+$/, '')}/join#${toBase64url(secret)}`;
+  return `${server.replace(/(?<!\/)\/+$/, '')}/join#${toBase64url(secret)}`;
 }
 
 /** The server and secret in an invite link, or `null` if it isn't one. Says nothing about why. */

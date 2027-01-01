@@ -155,7 +155,7 @@ interface TimeMatch {
  *   or the next one if that is today and its time has passed.
  */
 export function parseTask(text: string, { today, now, lang }: Now & { lang: Language }): Parsed | null {
-  const tokens = [...text.matchAll(/\S+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length, word: m[0].toLowerCase().replace(/[,;!?]+$/, '') }));
+  const tokens = [...text.matchAll(/\S+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length, word: m[0].toLowerCase().replace(/(?<![,;!?])[,;!?]+$/, '') }));
   const word = (i: number) => tokens[i]?.word ?? '';
   /** Whether token `i` is one of `words`, with or without a full stop after it. */
   const is = (i: number, words: string[]) => words.includes(word(i)) || words.includes(word(i).replace(/\.$/, ''));

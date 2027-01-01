@@ -8,10 +8,11 @@ ignore = [
   # computer can cut the app off from D-Bus. Linux only, through Tauri's
   # plugins, which don't all use a fixed version yet.
   "RUSTSEC-2026-0724",
-  # zbus and zvariant: a message can cut a program off or use up its memory. The
-  # Linux app builds the fixed versions. Only the 4.x copies are still reported:
-  # keyring 3 puts them in Cargo.lock, but nothing builds them. Remove these two
-  # when keyring is updated.
+  # zbus and zvariant: a message can cut a program off, block it or use up its
+  # memory. The Linux app builds the fixed versions. Only the 4.x copies are still
+  # reported: keyring 3 puts them in Cargo.lock, but nothing builds them. Remove
+  # these three when keyring is updated.
   "RUSTSEC-2026-0740",
   "RUSTSEC-2026-0741",
+  "RUSTSEC-2026-0752",
 ]
