@@ -421,7 +421,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list;
 				PRODUCT_NAME = "Runer";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = release;
@@ -583,7 +583,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.runer.list;
 				PRODUCT_NAME = "Runer";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -607,7 +607,7 @@
 				PRODUCT_NAME = "runer-widget";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = debug;
 		};
@@ -630,7 +630,7 @@
 				PRODUCT_NAME = "runer-widget";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = release;
 		};
